@@ -14914,36 +14914,6 @@ class Codegen
               rv = self.call_fn_entry_pre(mfe, ll_args, pre_ind_m, cname)
               return Val.new(rv, mfe.ret_ty)
             end
-          elsif !mfe.uses_yield
-            mplan = mfe.abi_plan
-            if mplan != nil and mplan.params.len > 0 and (mplan.params[0].mode == 3 or mplan.params[0].mode == 4) and mplan.params[0].orig_sz > 0
-              p_ro = self.emit_place_addr(recv_ex, true)
-              if self.block_terminated()
-                return self.dummy_val(mfe.ret_ty)
-              end
-              if p_ro != nil
-                ind_recv = self.emit_abi_copy_to_ind(mplan.params[0], p_ro.ll, self.place_is_packed_cg(recv_ex))
-                ll_args_ro = [ind_recv]
-                pre_ind_ro = [true]
-                i: Usize = 0
-                while i < e.args.len and i + 1 < mfe.param_tys.len
-                  ll_args_ro.push(self.emit_call_arg_for_param(e.args[i], mfe.param_tys[i + 1], mplan, i + 1, mfe.callconv_str, e.line, pre_ind_ro))
-                  if self.block_terminated()
-                    return self.dummy_val(mfe.ret_ty)
-                  end
-                  i += 1
-                end
-                if e.args.len + 1 < mfe.param_tys.len
-                  _ = self.fill_default_args_in_mod(mfe.owner_mod, mfe.ast_decl, mfe.param_tys, 1, e.args.len, ll_args_ro, e.line)
-                end
-                cname_ro = ""
-                if mfe.ret_ty.kind != TypeKind.void_t
-                  cname_ro = "mcall"
-                end
-                rv_ro = self.call_fn_entry_pre(mfe, ll_args_ro, pre_ind_ro, cname_ro)
-                return Val.new(rv_ro, mfe.ret_ty)
-              end
-            end
           end
         end
       end

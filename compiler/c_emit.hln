@@ -320,22 +320,28 @@ end
 
 def ce_is_header_extern(sym: String) -> Bool
   # Standard C11 library symbols declared by <stdio.h>, <stdlib.h>, <string.h>, <math.h>.
-  if sym == "malloc" or sym == "calloc" or sym == "realloc" or sym == "free" or sym == "abort" or sym == "exit" or sym == "_Exit" or sym == "getenv" or sym == "system" or sym == "qsort" or sym == "bsearch"
+  if sym == "malloc" or sym == "calloc" or sym == "realloc" or sym == "free" or sym == "aligned_alloc" or sym == "abort" or sym == "exit" or sym == "_Exit" or sym == "quick_exit" or sym == "atexit" or sym == "at_quick_exit" or sym == "getenv" or sym == "system" or sym == "qsort" or sym == "bsearch"
     return true
   end
-  if sym == "atoi" or sym == "atol" or sym == "atoll" or sym == "atof" or sym == "strtol" or sym == "strtoul" or sym == "strtoll" or sym == "strtoull" or sym == "strtof" or sym == "strtod"
+  if sym == "abs" or sym == "labs" or sym == "llabs" or sym == "div" or sym == "ldiv" or sym == "lldiv" or sym == "rand" or sym == "srand" or sym == "mblen" or sym == "mbtowc" or sym == "wctomb" or sym == "mbstowcs" or sym == "wcstombs"
     return true
   end
-  if sym == "memcpy" or sym == "memmove" or sym == "memset" or sym == "memcmp" or sym == "memchr" or sym == "strlen" or sym == "strcmp" or sym == "strncmp" or sym == "strcpy" or sym == "strncpy" or sym == "strcat" or sym == "strncat" or sym == "strchr" or sym == "strrchr" or sym == "strstr"
+  if sym == "atoi" or sym == "atol" or sym == "atoll" or sym == "atof" or sym == "strtol" or sym == "strtoul" or sym == "strtoll" or sym == "strtoull" or sym == "strtof" or sym == "strtod" or sym == "strtold"
     return true
   end
-  if sym == "printf" or sym == "fprintf" or sym == "sprintf" or sym == "snprintf" or sym == "puts" or sym == "fputs" or sym == "putchar" or sym == "getchar" or sym == "fopen" or sym == "fclose" or sym == "fread" or sym == "fwrite" or sym == "fseek" or sym == "ftell" or sym == "fflush" or sym == "remove" or sym == "rename" or sym == "perror" or sym == "feof" or sym == "ferror"
+  if sym == "memcpy" or sym == "memmove" or sym == "memset" or sym == "memcmp" or sym == "memchr" or sym == "strlen" or sym == "strcmp" or sym == "strncmp" or sym == "strcoll" or sym == "strxfrm" or sym == "strcpy" or sym == "strncpy" or sym == "strcat" or sym == "strncat" or sym == "strchr" or sym == "strrchr" or sym == "strspn" or sym == "strcspn" or sym == "strpbrk" or sym == "strstr" or sym == "strtok" or sym == "strerror"
     return true
   end
-  if sym == "sin" or sym == "cos" or sym == "tan" or sym == "asin" or sym == "acos" or sym == "atan" or sym == "atan2" or sym == "sinh" or sym == "cosh" or sym == "tanh" or sym == "exp" or sym == "log" or sym == "log2" or sym == "log10" or sym == "pow" or sym == "sqrt" or sym == "cbrt" or sym == "hypot" or sym == "fabs" or sym == "floor" or sym == "ceil" or sym == "round" or sym == "trunc" or sym == "fmod" or sym == "fma"
+  if sym == "printf" or sym == "fprintf" or sym == "sprintf" or sym == "snprintf" or sym == "vprintf" or sym == "vfprintf" or sym == "vsprintf" or sym == "vsnprintf" or sym == "scanf" or sym == "fscanf" or sym == "sscanf" or sym == "puts" or sym == "fputs" or sym == "fgets" or sym == "putchar" or sym == "fputc" or sym == "putc" or sym == "getchar" or sym == "fgetc" or sym == "getc" or sym == "ungetc"
     return true
   end
-  sym == "sinf" or sym == "cosf" or sym == "tanf" or sym == "asinf" or sym == "acosf" or sym == "atanf" or sym == "atan2f" or sym == "expf" or sym == "logf" or sym == "log2f" or sym == "log10f" or sym == "powf" or sym == "sqrtf" or sym == "cbrtf" or sym == "hypotf" or sym == "fabsf" or sym == "floorf" or sym == "ceilf" or sym == "roundf" or sym == "truncf" or sym == "fmodf" or sym == "fmaf"
+  if sym == "fopen" or sym == "freopen" or sym == "fclose" or sym == "fread" or sym == "fwrite" or sym == "fseek" or sym == "ftell" or sym == "rewind" or sym == "fgetpos" or sym == "fsetpos" or sym == "setbuf" or sym == "setvbuf" or sym == "fflush" or sym == "remove" or sym == "rename" or sym == "tmpfile" or sym == "tmpnam" or sym == "perror" or sym == "feof" or sym == "ferror" or sym == "clearerr"
+    return true
+  end
+  if sym == "sin" or sym == "cos" or sym == "tan" or sym == "asin" or sym == "acos" or sym == "atan" or sym == "atan2" or sym == "sinh" or sym == "cosh" or sym == "tanh" or sym == "asinh" or sym == "acosh" or sym == "atanh" or sym == "exp" or sym == "exp2" or sym == "expm1" or sym == "log" or sym == "log2" or sym == "log10" or sym == "log1p" or sym == "pow" or sym == "sqrt" or sym == "cbrt" or sym == "hypot" or sym == "fabs" or sym == "floor" or sym == "ceil" or sym == "round" or sym == "lround" or sym == "llround" or sym == "rint" or sym == "trunc" or sym == "fmod" or sym == "remainder" or sym == "remquo" or sym == "fma" or sym == "fmax" or sym == "fmin" or sym == "fdim" or sym == "copysign" or sym == "ldexp" or sym == "frexp" or sym == "modf" or sym == "scalbn" or sym == "scalbln" or sym == "nan" or sym == "nexttoward" or sym == "erf" or sym == "erfc" or sym == "tgamma" or sym == "lgamma"
+    return true
+  end
+  sym == "sinf" or sym == "cosf" or sym == "tanf" or sym == "asinf" or sym == "acosf" or sym == "atanf" or sym == "atan2f" or sym == "sinhf" or sym == "coshf" or sym == "tanhf" or sym == "asinhf" or sym == "acoshf" or sym == "atanhf" or sym == "expf" or sym == "exp2f" or sym == "expm1f" or sym == "logf" or sym == "log2f" or sym == "log10f" or sym == "log1pf" or sym == "powf" or sym == "sqrtf" or sym == "cbrtf" or sym == "hypotf" or sym == "fabsf" or sym == "floorf" or sym == "ceilf" or sym == "roundf" or sym == "lroundf" or sym == "llroundf" or sym == "rintf" or sym == "truncf" or sym == "fmodf" or sym == "remainderf" or sym == "fmaf" or sym == "fmaxf" or sym == "fminf" or sym == "fdimf" or sym == "copysignf" or sym == "ldexpf" or sym == "frexpf" or sym == "modff" or sym == "nanf"
 end
 
 def ce_is_mem_profile_sym(sym: String) -> Bool
@@ -1984,6 +1990,83 @@ class CEmitter
     self.emit_expr_expected(ex, nil)
   end
 
+  def ce_is_addressable_place(ex: Expr) -> Bool
+    if ex.kind == ExprKind.ident
+      if ex.text == "self"
+        return @cur_self_agg != nil
+      end
+      return self.find_local(ex.text) != nil or self.find_global(ex.text) != nil
+    elsif ex.kind == ExprKind.ivar
+      sa = @cur_self_agg
+      if sa != nil
+        fi: Usize = 0
+        while fi < sa.decl.fields.len
+          if sa.decl.fields[fi].name == ex.text
+            return true
+          end
+          fi += 1
+        end
+      end
+      return false
+    elsif ex.kind == ExprKind.deref
+      return ex.lhs != nil
+    elsif ex.kind == ExprKind.chain and !ex.has_parens and ex.args.len == 0
+      if ex.aux == "mod_global"
+        return true
+      end
+      lhs = ex.lhs
+      if lhs != nil
+        lt = lhs.inferred_ty
+        if lt != nil
+          pl_ty = lt
+          if pl_ty.kind == TypeKind.opt_t
+            inn_opt = pl_ty.inner
+            if inn_opt != nil and self.opt_uses_npo(inn_opt)
+              pl_ty = inn_opt
+            end
+          end
+          tgt_ty = pl_ty
+          is_ptr = false
+          if tgt_ty.kind == TypeKind.ptr_t
+            inn_p = tgt_ty.inner
+            if inn_p != nil
+              tgt_ty = inn_p
+              is_ptr = true
+            end
+          end
+          ae = self.find_agg_by_type(tgt_ty)
+          if ae != nil
+            fi: Usize = 0
+            while fi < ae.decl.fields.len
+              if ae.decl.fields[fi].name == ex.text
+                if ae.decl.is_class or is_ptr
+                  return true
+                end
+                return self.ce_is_addressable_place(lhs)
+              end
+              fi += 1
+            end
+          end
+        end
+      end
+      return false
+    elsif ex.kind == ExprKind.index
+      ix_lhs = ex.lhs
+      if ix_lhs != nil
+        ix_lty = ix_lhs.inferred_ty
+        if ix_lty != nil
+          if ix_lty.kind == TypeKind.array_t or ix_lty.kind == TypeKind.slice_t or ix_lty.kind == TypeKind.ptr_t
+            return true
+          elsif ix_lty.kind == TypeKind.static_array_t
+            return self.ce_is_addressable_place(ix_lhs)
+          end
+        end
+      end
+      return false
+    end
+    false
+  end
+
   def emit_place_lvalue(ex: Expr) -> CVal?
     if ex.kind == ExprKind.ident
       if ex.text == "self"
@@ -3212,6 +3295,25 @@ class CEmitter
       rhs = e.rhs
       if lhs != nil
         if rhs != nil
+          lhs_sa_ty = lhs.inferred_ty
+          if lhs_sa_ty != nil and lhs_sa_ty.kind == TypeKind.static_array_t and self.ce_is_addressable_place(lhs)
+            pl_ix = self.emit_place_lvalue(lhs)
+            if pl_ix != nil and pl_ix.ty.kind == TypeKind.static_array_t
+              inn_pl = pl_ix.ty.inner
+              if inn_pl != nil
+                ptmp_ix = self.fresh("_ix_ptr")
+                ct_pl = self.c_type(inn_pl)
+                self.emit_line("const #{self.c_type(pl_ix.ty)} *#{ptmp_ix} = &(#{pl_ix.expr});")
+                iv_pl = self.emit_expr_expected(rhs, ast.type_simple(TypeKind.usize_t))
+                itmp_pl = self.fresh("_idx")
+                rtmp_pl = self.fresh("_el")
+                self.emit_line("size_t #{itmp_pl} = #{self.ce_checked_usize_expr(iv_pl, e.line)};")
+                self.emit_line("hl_bounds_check(#{itmp_pl}, #{pl_ix.ty.arr_len}ULL);")
+                self.emit_line("#{ct_pl} #{rtmp_pl} = #{ptmp_ix}->data[#{itmp_pl}];")
+                return CVal.new(rtmp_pl, inn_pl, false)
+              end
+            end
+          end
           bv = self.emit_expr_expected(lhs, nil)
           if bv.ty.kind == TypeKind.named_t
             ae_ix = self.find_agg_by_type(bv.ty)
@@ -4581,7 +4683,7 @@ class CEmitter
     # StaticArray[T, N] `.as_slice` on an addressable place must take the address of the original storage
     if e.text == "as_slice" and e.args.len == 0
       lhs_ty_sa = lhs.inferred_ty
-      if lhs_ty_sa != nil and lhs_ty_sa.kind == TypeKind.static_array_t
+      if lhs_ty_sa != nil and lhs_ty_sa.kind == TypeKind.static_array_t and self.ce_is_addressable_place(lhs)
         pl_as = self.emit_place_lvalue(lhs)
         if pl_as != nil
           inn_as = pl_as.ty.inner

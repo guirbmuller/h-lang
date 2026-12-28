@@ -118,6 +118,7 @@ if [ "$NO_LLVM" != "1" ]; then
       /usr/local/bin/llvm-config23 /usr/local/bin/llvm-config22 /usr/local/bin/llvm-config21 \
       /usr/local/bin/llvm-config20 /usr/local/bin/llvm-config19 /usr/local/bin/llvm-config18 \
       /usr/local/bin/llvm-config17 /usr/local/bin/llvm-config16 /usr/local/bin/llvm-config15 \
+      /opt/homebrew/opt/llvm@14/bin/llvm-config /usr/local/bin/llvm-config14 \
       llvm-config-14 llvm-config14; do
       if try_llvm_config "$cand"; then
         break
@@ -125,10 +126,23 @@ if [ "$NO_LLVM" != "1" ]; then
     done
   fi
   if [ -z "$LLVM_CFG" ]; then
+    HOST_OS="$(uname -s 2>/dev/null || echo unknown)"
     if [ -n "$LLVM_MISSING_LIB" ]; then
-      echo "note: found llvm-config for LLVM $LLVM_MISSING_LIB, but libLLVM-$LLVM_MISSING_LIB.so was not found (install llvm-$LLVM_MISSING_LIB-dev for the LLVM backend); falling back to NO_LLVM=1 (C backend)" >&2
+      if [ "$HOST_OS" = "Darwin" ]; then
+        echo "note: found llvm-config for LLVM $LLVM_MISSING_LIB, but libLLVM.dylib was not found (install via 'brew install llvm@$LLVM_MISSING_LIB' for the LLVM backend); falling back to NO_LLVM=1 (C backend)" >&2
+      elif [ "$HOST_OS" = "FreeBSD" ]; then
+        echo "note: found llvm-config for LLVM $LLVM_MISSING_LIB, but libLLVM-$LLVM_MISSING_LIB.so was not found (install via 'pkg install llvm$LLVM_MISSING_LIB' for the LLVM backend); falling back to NO_LLVM=1 (C backend)" >&2
+      else
+        echo "note: found llvm-config for LLVM $LLVM_MISSING_LIB, but libLLVM-$LLVM_MISSING_LIB.so was not found (install llvm-$LLVM_MISSING_LIB-dev for the LLVM backend); falling back to NO_LLVM=1 (C backend)" >&2
+      fi
     elif [ -n "$LLVM_TOO_OLD" ]; then
-      echo "note: LLVM $LLVM_TOO_OLD is older than LLVM 15 (install llvm-15-dev or newer for the LLVM backend); falling back to NO_LLVM=1 (C backend)" >&2
+      if [ "$HOST_OS" = "Darwin" ]; then
+        echo "note: LLVM $LLVM_TOO_OLD is older than LLVM 15 (install 'brew install llvm@15' or newer for the LLVM backend); falling back to NO_LLVM=1 (C backend)" >&2
+      elif [ "$HOST_OS" = "FreeBSD" ]; then
+        echo "note: LLVM $LLVM_TOO_OLD is older than LLVM 15 (install 'pkg install llvm15' or newer for the LLVM backend); falling back to NO_LLVM=1 (C backend)" >&2
+      else
+        echo "note: LLVM $LLVM_TOO_OLD is older than LLVM 15 (install llvm-15-dev or newer for the LLVM backend); falling back to NO_LLVM=1 (C backend)" >&2
+      fi
     else
       echo "note: llvm-config not found; falling back to NO_LLVM=1 (C backend)" >&2
     fi

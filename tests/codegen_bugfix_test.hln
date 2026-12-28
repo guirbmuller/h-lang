@@ -106,3 +106,29 @@ def test_array_opt_pop_and_self_push() -> Void
   nums.push(nums.len.to_i64)
   t.assert_eq_i64(nums[3], 3, "push evaluates rhs len before growing array")
 end
+
+struct BigMethodBox
+  data: StaticArray[U64, 16]
+
+  def sum_pair(a: U64, b: U64) -> U64
+    @data[0] + @data[15] + a + b
+  end
+end
+
+g_big_method_evals: I64 = 0
+
+def get_big_box_ptr(p: Ptr[BigMethodBox]) -> Ptr[BigMethodBox]
+  g_big_method_evals += 1
+  p
+end
+
+def test_large_struct_const_method_no_double_eval() -> Void
+  g_big_method_evals = 0
+  box = BigMethodBox.zero()
+  box.data[0] = 10
+  box.data[15] = 20
+  const ro_box = box
+  t.assert_eq_u64(ro_box.sum_pair(3, 4), 37, "const large struct method reads fields accurately")
+  t.assert_eq_u64(get_big_box_ptr(&box).*.sum_pair(5, 6), 41, "indirect large struct method via helper")
+  t.assert_eq_i64(g_big_method_evals, 1, "large struct receiver helper evaluated exactly once")
+end

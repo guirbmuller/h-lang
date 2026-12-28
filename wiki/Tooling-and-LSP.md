@@ -98,7 +98,7 @@ Passing `-g` activates `Codegen.enable_debug()`:
 - Creates a `DICompileUnit` (producer `"hlc"`) and a `DIFile` per loaded module.
 - Attaches a `DISubprogram` to every emitted H function and method.
 - Updates the builder's current `DILocation` (`LLVMSetCurrentDebugLocation2`) as statements are emitted.
-- Registers function parameters (`LLVMDIBuilderCreateParameterVariable`) and local variables (`LLVMDIBuilderCreateAutoVariable`) via `LLVMDIBuilderInsertDeclareRecordAtEnd` on LLVM 19+ (falling back cleanly via `dlsym` to `LLVMDIBuilderInsertDeclareAtEnd` on LLVM 14–18). Currently emits basic scalar and pointer DWARF types (`I64`, `I32`, `U8`, `F64`, `Bool`, `Ptr`); composite struct/class DWARF types are not emitted yet.
+- Registers function parameters (`LLVMDIBuilderCreateParameterVariable`) and local variables (`LLVMDIBuilderCreateAutoVariable`) via `LLVMDIBuilderInsertDeclareRecordAtEnd` on LLVM 19+ (falling back cleanly via `dlsym` to `LLVMDIBuilderInsertDeclareAtEnd` on LLVM 15–18). Currently emits basic scalar and pointer DWARF types (`I64`, `I32`, `U8`, `F64`, `Bool`, `Ptr`); composite struct/class DWARF types are not emitted yet.
 - Defaults to `-O0` (skipping `LLVMRunPasses`) and passes `-g` to the linker (plus `-rdynamic` on non-freestanding Linux/FreeBSD `-g` builds, `/PDBALTPATH:%_PDB%` on Windows, and `-ffile-prefix-map` on `--backend c -g`) so `gdb`, `lldb`, and H's built-in panic/crash stack traces resolve source file names and line numbers. Runtime stack traces (`runtime/hl_stacktrace.h`) run automatically in both GC and `--no-gc` binaries on `hl_panic`, bounds/slice panics, `Result.expect`, and fatal crash signals: on Linux/FreeBSD, `_Unwind_Backtrace` and `_Unwind_GetIP` are lazy-loaded via `dlsym`/`dlopen("libgcc_s.so.1")` (avoiding eager `libgcc_s.so.1` startup loading) and `addr2line`/`atos` lookup is deferred until a crash/panic actually formats a trace (16 KiB capture buffer, `sigaction()` `SIG_DFL` resets); Windows uses `RtlCaptureStackBackTrace`, `dbghelp.dll` (`SYMBOL_INFO.SizeOfStruct = 88`), and `SetUnhandledExceptionFilter`. `HL_BACKTRACE=0` disables backtraces and `HL_BACKTRACE_ADDR2LINE=0` skips external line resolution:
 
 ```bash
@@ -350,7 +350,7 @@ See [Foreign Interop](Foreign-Interop.md) for details on both generators.
 
 ## 12. Makefile Targets & LLVM Detection
 
-`scripts/bootstrap.sh` probes `llvm-config-23` down through `llvm-config-14`, then `llvm-config` (or builds with `NO_LLVM=1` / `--no-llvm` using `bootstrap/hlc_seed_nollvm.c.gz` and C backend mode when LLVM is absent or disabled). This tree is developed with LLVM 22–23.
+`scripts/bootstrap.sh` probes `llvm-config-23` down through `llvm-config-15`, then `llvm-config` (or builds with `NO_LLVM=1` / `--no-llvm` using `bootstrap/hlc_seed_nollvm.c.gz` and C backend mode when LLVM is absent, older than 15, or disabled). This tree is developed with LLVM 22–23.
 
 | Command | What it does |
 | :--- | :--- |
