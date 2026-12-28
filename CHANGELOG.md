@@ -4,6 +4,32 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
 
 ## [Unreleased]
 
+### Added
+- **Expanded `hlpkg` Shorthands (`compiler/pkg.hln`, `wiki/Home.md`, `wiki/Tooling-and-LSP.md`):**
+  - Added built-in `hllibs` package shorthands in `pk_resolve_hllib_spec` for `hl_prism`, `hlqlora`, `hl_math_big`, `hl_diff`, `hl_cron`, `hl_glob`, `hl_prop`, `hl_metrics`, `hl_mime`, `hl_svg`, `hl_pdf`, `hl_auth`, `hl_dns`, and `hl_pg` (with hyphenated aliases where applicable), covering all 45 packages in `hlangdev/hllibs`.
+  - Updated `wiki/Home.md` and `wiki/Tooling-and-LSP.md` package counts and listings from 32 to 45.
+
+### Fixed
+- **LLVM `-O2` Large-Aggregate Compile-Time Blowup, `main()` Signature Validation, and `-O3` Nested-Loop Spill (`compiler/{codegen,typecheck,c_emit}.hln`, `runtime/{hl_runtime.h,hl_runtime.hln}`, `tests/issue3_regression_test.hln`, `bootstrap/hlc_seed*.c.gz`):**
+  - Emitted `llvm.memcpy` instead of first-class aggregate `load`/`store` for indirect/`byval` parameter prologues and addressable call arguments, added read-only `emit_place_addr` for immutable `StaticArray` indexing (eliminating `%satmp` whole-array copies on `@field[i]` reads), and lowered `emit_store_zero_mem`'s `llvm.memset` threshold to `> 64` bytes, fixing LLVM `-O2` `SROA`/`InstCombine` stalls on large struct/array code such as `corbel`'s `blake3.hln` + `abi_test.hln` (`>20s` timeout reduced to `0.26s`).
+  - Added entry-point `main` signature validation in `compiler/typecheck.hln`, rejecting parameterized or variadic `main` definitions and non-`Void`/non-`Bool`/non-integer return types (`String`, `F64`, aggregates, etc.) before LLVM or C codegen.
+  - Marked non-trivial nested-loop functions (`loop_depth >= 2` and `>= 12` statements) `noinline` alongside `hide_fns` in `compiler/codegen.hln` so `-O3` no longer over-inlines kernels such as `02_nbody`'s `advance` into register-spilling unrolled loops (`925.4 ms` reduced to `753.6 ms` at `-O3 --no-gc`), and padded `HlArenaBlock` to 16-byte alignment across the runtime and both backends.
+  - Added regression tests in `tests/issue3_regression_test.hln` and regenerated compressed bootstrap seeds (`bootstrap/hlc_seed.c.gz` and `bootstrap/hlc_seed_nollvm.c.gz`).
+- **C Backend Standard Library Prototype Collisions & `StaticArray` Indexing (`compiler/c_emit.hln`, `tests/c_backend_hv_tools_test.hln`, `bootstrap/hlc_seed*.c.gz`):**
+  - Expanded `ce_is_header_extern` to cover `atexit` (used by `runtime/hl_runtime.hln`) and the remaining standard C11 functions declared by `<stdio.h>`, `<stdlib.h>`, `<string.h>`, and `<math.h>` (guarded by `!@freestanding_mode`) so `--backend c` and `--emit-c` do not emit conflicting prototypes after those headers on strict compilers such as GCC 14.
+  - Added `ce_is_addressable_place` in `compiler/c_emit.hln` so addressable `StaticArray[T, N]` reads index through a `const T *_ix_ptr` pointer instead of copying the entire array by value into `_ix_base`, and guarded `.as_slice` to avoid double-evaluating side-effecting expressions (`06_sha256`: `3,176.62 ms` -> `299.41 ms`; `15_regex_nfa`: `1,208.79 ms` -> `296.51 ms` at `--backend c --no-gc -O3`).
+  - Added regression tests `test_c_backend_skips_libc_header_redecl` and `test_c_backend_static_array_ptr_index_no_copy_and_atexit` in `tests/c_backend_hv_tools_test.hln` and regenerated compressed bootstrap seeds (`bootstrap/hlc_seed.c.gz` and `bootstrap/hlc_seed_nollvm.c.gz`).
+- **Duplicate Indirect Method Receiver Evaluation & OS-Aware LLVM Hints (`compiler/codegen.hln`, `scripts/{bootstrap,build-self}.sh`, `tests/codegen_bugfix_test.hln`, `wiki/`, `packaging/debian/README.source`, `bootstrap/hlc_seed*.c.gz`):**
+  - Collapsed the duplicate read-only `emit_place_addr` dispatch branch for indirect/`byval` struct methods in `compiler/codegen.hln` into a single path and added regression test `test_large_struct_const_method_no_double_eval` in `tests/codegen_bugfix_test.hln`.
+  - Updated `LLVM_MISSING_LIB` and `LLVM_TOO_OLD` diagnostics in `scripts/bootstrap.sh` and `scripts/build-self.sh` for Linux, macOS, and FreeBSD, restored LLVM 14 prefix probes so LLVM-14-only hosts report the version-floor message cleanly, updated stale `LLVM 14+` references in `wiki/` to `LLVM 15+`, and documented `bootstrap/hlc_seed_nollvm.c.gz` in `packaging/debian/README.source`.
+- **Debian 12 & Ubuntu Compilation, Packaging, and LLVM 15–17 Compatibility (`compiler/{llvm_c,codegen}.hln`, `scripts/{bootstrap,build-self,test-all,build-deb,package-*,generate-sbom}.sh`, `packaging/debian/`, `.github/workflows/{ci,release}.yml`, `bootstrap/hlc_seed*.c.gz`):**
+  - Raised the LLVM backend minimum from LLVM 14 to LLVM 15+ across bootstrap, self-host, test, packaging, SBOM, and CI scripts (LLVM 14 lacks `LLVMAddAlias2` and C-API `LLVMContextSetOpaquePointers`, causing link and typed-pointer failures on Debian 12 and Ubuntu 22.04 defaults), falling back cleanly to `NO_LLVM=1` when only LLVM 14 or runtime-only `llvm-config` without `libLLVM-*.so` is present.
+  - Verified linkable `libLLVM` availability per `llvm-config` candidate (preferring multiarch `/usr/lib/{x86_64,aarch64}-linux-gnu/libLLVM-<ver>.so` without redundant rpath when `LLVM_RPATH` is unset, removing the now-obsolete `01-ubuntu-system-llvm-no-rpath.patch` quilt patch) and checked `libLLVMCore.a` before static LLVM packaging.
+  - Checked `LLVMIntrinsicIsOverloaded` in `Codegen.emit_intrinsic_decl` so non-overloaded `llvm.va_start`/`llvm.va_end`/`llvm.va_copy` intrinsics compile cleanly on LLVM 15–17 as well as LLVM 18–23.
+  - Updated `packaging/debian/control` `Build-Depends` to put `llvm-dev (>= 1:15)` first (with `scripts/build-deb.sh` pinning `llvm-15-dev` for `bookworm` and `jammy` and supporting `--llvm-dep`) so `sbuild` and Launchpad PPA resolvers no longer fail on unavailable `llvm-23-dev`.
+  - Added a `linux-compat` CI matrix covering `debian:bookworm` (`llvm-15-dev`), `ubuntu:22.04` (`llvm-15-dev`), and `ubuntu:24.04` (`llvm-18-dev`) plus `NO_LLVM=1` / LLVM 14 fallback verification, and moved portable Linux `release.yml` packaging jobs into `ubuntu:22.04` containers for glibc 2.35+ compatibility on Debian 12 and Ubuntu 22.04+.
+  - Regenerated compressed cold-start seeds (`bootstrap/hlc_seed.c.gz` and `bootstrap/hlc_seed_nollvm.c.gz`).
+
 ## [0.5.3] - 2026-12-24
 
 ### Added
