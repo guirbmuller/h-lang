@@ -679,6 +679,34 @@ def pk_resolve_hllib_spec(raw_name: String) -> PkHllibSpec?
     return PkHllibSpec.new("hlangdev/hllibs", "hlflock")
   elsif raw_name == "hl-nogc-io" or raw_name == "hl_nogc_io"
     return PkHllibSpec.new("hlangdev/hllibs", "hl_nogc_io")
+  elsif raw_name == "hl-prism" or raw_name == "hl_prism"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_prism")
+  elsif raw_name == "hlqlora"
+    return PkHllibSpec.new("hlangdev/hllibs", "hlqlora")
+  elsif raw_name == "hl-math-big" or raw_name == "hl_math_big"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_math_big")
+  elsif raw_name == "hl-diff" or raw_name == "hl_diff"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_diff")
+  elsif raw_name == "hl-cron" or raw_name == "hl_cron"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_cron")
+  elsif raw_name == "hl-glob" or raw_name == "hl_glob"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_glob")
+  elsif raw_name == "hl-prop" or raw_name == "hl_prop"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_prop")
+  elsif raw_name == "hl-metrics" or raw_name == "hl_metrics"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_metrics")
+  elsif raw_name == "hl-mime" or raw_name == "hl_mime"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_mime")
+  elsif raw_name == "hl-svg" or raw_name == "hl_svg"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_svg")
+  elsif raw_name == "hl-pdf" or raw_name == "hl_pdf"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_pdf")
+  elsif raw_name == "hl-auth" or raw_name == "hl_auth"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_auth")
+  elsif raw_name == "hl-dns" or raw_name == "hl_dns"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_dns")
+  elsif raw_name == "hl-pg" or raw_name == "hl_pg"
+    return PkHllibSpec.new("hlangdev/hllibs", "hl_pg")
   elsif raw_name == "hlinfer"
     return PkHllibSpec.new("hlangdev/hlinfer", "")
   end

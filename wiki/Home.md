@@ -33,6 +33,6 @@ Technical documentation for **H** (`.hln`), an ahead-of-time compiled language t
 - HV ("H Vigil"): [`hlangdev/hv-lang`](https://github.com/hlangdev/hv-lang) and [h-lang.dev/hv/](https://h-lang.dev/hv/) (a separate hosted-userspace dialect, not freestanding, sharing H's syntax, `hlc` compiler, and `@[nogc]` drop-downs)
 - Example programs: `examples/`
 - Benchmarks: `BENCHMARKS.md`, `benchmarks/`, and [`hlangdev/hbench`](https://github.com/hlangdev/hbench) (`hlbench` CLI and `hlbench-gui`)
-- Official libraries (32 packages): [`hlangdev/hllibs`](https://github.com/hlangdev/hllibs)
+- Official libraries (45 packages): [`hlangdev/hllibs`](https://github.com/hlangdev/hllibs)
 - Editor integrations: `editors/`
 - Test suite written in H: `tests/`

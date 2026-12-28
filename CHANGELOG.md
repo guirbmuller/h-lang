@@ -4,6 +4,11 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
 
 ## [Unreleased]
 
+### Added
+- **Expanded `hlpkg` Shorthands (`compiler/pkg.hln`, `wiki/Home.md`, `wiki/Tooling-and-LSP.md`):**
+  - Added built-in `hllibs` package shorthands in `pk_resolve_hllib_spec` for `hl_prism`, `hlqlora`, `hl_math_big`, `hl_diff`, `hl_cron`, `hl_glob`, `hl_prop`, `hl_metrics`, `hl_mime`, `hl_svg`, `hl_pdf`, `hl_auth`, `hl_dns`, and `hl_pg` (with hyphenated aliases where applicable), covering all 45 packages in `hlangdev/hllibs`.
+  - Updated `wiki/Home.md` and `wiki/Tooling-and-LSP.md` package counts and listings from 32 to 45.
+
 ### Fixed
 - **LLVM `-O2` Large-Aggregate Compile-Time Blowup, `main()` Signature Validation, and `-O3` Nested-Loop Spill (`compiler/{codegen,typecheck,c_emit}.hln`, `runtime/{hl_runtime.h,hl_runtime.hln}`, `tests/issue3_regression_test.hln`, `bootstrap/hlc_seed*.c.gz`):**
   - Emitted `llvm.memcpy` instead of first-class aggregate `load`/`store` for indirect/`byval` parameter prologues and addressable call arguments, added read-only `emit_place_addr` for immutable `StaticArray` indexing (eliminating `%satmp` whole-array copies on `@field[i]` reads), and lowered `emit_store_zero_mem`'s `llvm.memset` threshold to `> 64` bytes, fixing LLVM `-O2` `SROA`/`InstCombine` stalls on large struct/array code such as `corbel`'s `blake3.hln` + `abi_test.hln` (`>20s` timeout reduced to `0.26s`).
