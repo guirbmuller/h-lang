@@ -26,3 +26,7 @@ Say what changed and which of those commands you ran. Keep the change to the fil
 Commit messages should say why the change was made, in a sentence or two.
 
 Be nice and respectful. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## Development note
+
+Coding assistants are used for parts of this project; changes are reviewed and tested by humans.
