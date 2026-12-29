@@ -4,6 +4,8 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-28
+
 ### Added
 - **Expanded `hlpkg` Shorthands (`compiler/pkg.hln`, `wiki/Home.md`, `wiki/Tooling-and-LSP.md`):**
   - Added built-in `hllibs` package shorthands in `pk_resolve_hllib_spec` for `hl_prism`, `hlqlora`, `hl_math_big`, `hl_diff`, `hl_cron`, `hl_glob`, `hl_prop`, `hl_metrics`, `hl_mime`, `hl_svg`, `hl_pdf`, `hl_auth`, `hl_dns`, and `hl_pg` (with hyphenated aliases where applicable), covering all 45 packages in `hlangdev/hllibs`.

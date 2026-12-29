@@ -1,6 +1,6 @@
 # Getting Started
 
-This guide covers installing prebuilt **H** toolchains (current release: `0.5.3`), building from source, running verification suites, and configuring projects with `h.toml`, `h.lock`, and `hlpkg`. To try H without installing anything locally, use the browser playground at [h-lang.dev/playground/](https://h-lang.dev/playground/).
+This guide covers installing prebuilt **H** toolchains (current release: `0.5.4`), building from source, running verification suites, and configuring projects with `h.toml`, `h.lock`, and `hlpkg`. To try H without installing anything locally, use the browser playground at [h-lang.dev/playground/](https://h-lang.dev/playground/).
 
 Release archives are built and smoke-tested in GitHub Actions for **Linux** (`x86_64`, `aarch64`), **macOS** (`arm64`, Apple Silicon), **FreeBSD** (`x86_64`), and **Windows** (`x86_64`). CI verifies **Linux** `x86_64`, **macOS** `arm64`, and **Windows** `x86_64` (`cl.exe` / `link.exe`), while `make test` also runs **Linux** `aarch64` execution under `qemu-aarch64` when available and emits native objects for `wasm32-unknown-unknown` (freestanding `.wasm` modules linked via `wasm-ld`), `armv7a-linux-gnueabihf`, `arm-none-eabi`, `i686-linux-gnu`, `i686-pc-windows-msvc`, and `aarch64-pc-windows-msvc` (native ARM32 and Windows ARM64 execution are not run in CI).
 

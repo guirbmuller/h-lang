@@ -1,3 +1,14 @@
+h-lang (0.5.4-1~ppa1~noble1) noble; urgency=medium
+
+  * H 0.5.4: LLVM 15+ minimum with Debian 12/Ubuntu 22.04/24.04 compatibility,
+    LLVM -O2 large-aggregate compile-time fix, entry-point main() validation,
+    -O3 nested-loop spill fix, C backend StaticArray pointer indexing and
+    standard C11 header extern expansion (including atexit), duplicate indirect
+    method dispatch cleanup, OS-aware LLVM hints, and expanded 45-package
+    hllibs hlpkg shorthands.
+
+ -- @MAINTAINER@  Mon, 28 Dec 2026 17:55:00 -0600
+
 h-lang (0.5.3-1~ppa1~noble1) noble; urgency=medium
 
   * H 0.5.3: freestanding wasm32-unknown-unknown WebAssembly target with Basic
