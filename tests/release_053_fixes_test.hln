@@ -11,8 +11,8 @@ import "../compiler/pkg_archive" as pa
 import "../compiler/cert" as cert
 import "../compiler/mcp_json" as mj
 import "../tools/hlfmt" as hlfmt
-import "../tools/hl_bindgen_cpp" as bindgen_cpp
-import "../tools/hl_bindgen_v" as bindgen_v
+import "../compiler/interop_cpp" as bindgen_cpp
+import "../compiler/interop_v" as bindgen_v
 
 @[align(32)]
 struct Aligned32Box

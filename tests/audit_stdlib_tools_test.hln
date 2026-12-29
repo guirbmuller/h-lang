@@ -11,7 +11,7 @@ import "std/str" as str
 import "std/result" as result
 import "../compiler/pkg_archive" as pa
 import "../tools/hlfmt" as hlfmt
-import "../tools/hl_bindgen_cpp" as bindgen_cpp
+import "../compiler/interop_cpp" as bindgen_cpp
 import "../tools/hl_lsp" as lsp
 
 def str_to_slice(s: String) -> Slice[U8]

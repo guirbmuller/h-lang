@@ -1,0 +1,636 @@
+# Content-addressed native C++ and V glue compiler for `hlc` foreign imports.
+# Keeps `compiler/` self-contained (zero std/ or libclang dependencies).
+
+import os
+import ast
+import manifest
+import loader
+
+priv class GlueHasher
+  h: U64
+
+  def initialize()
+    @h = 14695981039346656037
+  end
+
+  def feed_u64(v: U64) -> Void
+    @h = (@h ^ (v & 0xFF)) * 1099511628211
+    @h = (@h ^ ((v >> 8) & 0xFF)) * 1099511628211
+    @h = (@h ^ ((v >> 16) & 0xFF)) * 1099511628211
+    @h = (@h ^ ((v >> 24) & 0xFF)) * 1099511628211
+    @h = (@h ^ ((v >> 32) & 0xFF)) * 1099511628211
+    @h = (@h ^ ((v >> 40) & 0xFF)) * 1099511628211
+    @h = (@h ^ ((v >> 48) & 0xFF)) * 1099511628211
+    @h = (@h ^ ((v >> 56) & 0xFF)) * 1099511628211
+  end
+
+  def feed_str(s: String) -> Void
+    self.feed_u64(s.len.to_u64)
+    i: Usize = 0
+    while i < s.len
+      @h = (@h ^ s[i].to_u64) * 1099511628211
+      i += 1
+    end
+  end
+
+  def hex16() -> String
+    hex = "0123456789abcdef"
+    out = Array[U8].new()
+    shift: I32 = 60
+    while shift >= 0
+      nib = ((@h >> shift.to_u64) & 15).to_usize
+      out.push(hex[nib])
+      shift -= 4
+    end
+    out.as_slice.to_string
+  end
+end
+
+priv def ib_has_str(arr: Array[String], s: String) -> Bool
+  i: Usize = 0
+  while i < arr.len
+    if arr[i] == s
+      return true
+    end
+    i += 1
+  end
+  false
+end
+
+priv def ib_path_join(dir: String, name: String) -> String
+  if dir.len == 0 or dir == "."
+    return name
+  end
+  last = dir[dir.len - 1]
+  if last == '/' or last == '\\'
+    return "#{dir}#{name}"
+  end
+  if os.os_name() == "windows"
+    return "#{dir}\\#{name}"
+  end
+  "#{dir}/#{name}"
+end
+
+priv def ib_path_dirname(p: String) -> String
+  i = p.len
+  while i > 0
+    i -= 1
+    if p[i] == '/' or p[i] == '\\'
+      if i == 0
+        return "/"
+      end
+      return p.slice(0, i).to_string
+    end
+  end
+  "."
+end
+
+priv def ib_strip_ext(p: String) -> String
+  i = p.len
+  while i > 0
+    i -= 1
+    if p[i] == '.'
+      return p.slice(0, i).to_string
+    end
+    if p[i] == '/' or p[i] == '\\'
+      break
+    end
+  end
+  p
+end
+
+priv def ib_resolve_cache_dir(cache_dir: String) -> String
+  if cache_dir.len > 0
+    return ib_path_join(cache_dir, "interop")
+  end
+  ib_path_join(os.temp_dir(), "hl_interop_cache")
+end
+
+priv def ib_try_cxx(cands: Array[String], args: Array[String]) -> I32
+  i: Usize = 0
+  while i < cands.len
+    rc = os.run_argv(cands[i], args)
+    if rc >= 0
+      return rc
+    end
+    i += 1
+  end
+  -1
+end
+
+priv def ib_compile_cpp_file(
+  cpp_path: String,
+  obj_out: String,
+  header_dir: String,
+  icfg: InteropSection,
+  ti: TargetInfo,
+  opt_level: I32,
+  is_msvc: Bool
+) -> Bool
+  std_ver = icfg.cpp_std
+  if std_ver.len == 0
+    std_ver = "c++17"
+  end
+
+  if is_msvc
+    args_m = Array[String].new()
+    args_m.push("/nologo")
+    args_m.push("/EHsc")
+    args_m.push("/std:#{std_ver}")
+    if opt_level > 0
+      args_m.push("/O2")
+    else
+      args_m.push("/Od")
+    end
+    if header_dir.len > 0
+      args_m.push("/I#{header_dir}")
+    end
+    ii: Usize = 0
+    while ii < icfg.cpp_include.len
+      args_m.push("/I#{icfg.cpp_include[ii]}")
+      ii += 1
+    end
+    fi: Usize = 0
+    while fi < icfg.cpp_flags.len
+      args_m.push(icfg.cpp_flags[fi])
+      fi += 1
+    end
+    args_m.push("/c")
+    args_m.push(cpp_path)
+    args_m.push("/Fo:#{obj_out}")
+
+    cands_m = Array[String].new()
+    if icfg.cxx.len > 0
+      cands_m.push(icfg.cxx)
+    else
+      env_cxx = os.getenv("CXX")
+      if env_cxx != nil and env_cxx.len > 0
+        cands_m.push(env_cxx)
+      end
+      cands_m.push("cl")
+      cands_m.push("clang-cl")
+    end
+    rc_m = ib_try_cxx(cands_m, args_m)
+    if rc_m != 0
+      os.eputs("hlc: C++ glue compilation failed for '#{cpp_path}' (exit #{rc_m})")
+      return false
+    end
+    return true
+  end
+
+  args = Array[String].new()
+  args.push("-std=#{std_ver}")
+  args.push("-O#{opt_level}")
+  if ti.os != "windows"
+    args.push("-fPIC")
+  end
+  if header_dir.len > 0
+    args.push("-I#{header_dir}")
+  end
+  ii2: Usize = 0
+  while ii2 < icfg.cpp_include.len
+    args.push("-I#{icfg.cpp_include[ii2]}")
+    ii2 += 1
+  end
+  fi2: Usize = 0
+  while fi2 < icfg.cpp_flags.len
+    args.push(icfg.cpp_flags[fi2])
+    fi2 += 1
+  end
+  args.push("-c")
+  args.push(cpp_path)
+  args.push("-o")
+  args.push(obj_out)
+
+  cands = Array[String].new()
+  if icfg.cxx.len > 0
+    cands.push(icfg.cxx)
+  else
+    env_cxx2 = os.getenv("CXX")
+    if env_cxx2 != nil and env_cxx2.len > 0
+      cands.push(env_cxx2)
+    end
+    if os.os_name() == "macos" or os.os_name() == "freebsd"
+      cands.push("clang++")
+      cands.push("c++")
+      cands.push("g++")
+    else
+      cands.push("c++")
+      cands.push("g++")
+      cands.push("clang++")
+    end
+  end
+
+  rc = ib_try_cxx(cands, args)
+  if rc < 0
+    os.eputs("hlc: could not find a C++ compiler (tried c++/g++/clang++; set [interop] cxx or CXX)")
+    return false
+  end
+  if rc != 0
+    os.eputs("hlc: C++ glue compilation failed for '#{cpp_path}' (exit #{rc})")
+    return false
+  end
+  true
+end
+
+priv def ib_compile_v_c_file(
+  c_path: String,
+  obj_out: String,
+  ti: TargetInfo,
+  opt_level: I32,
+  cc_opt: String
+) -> Bool
+  args = Array[String].new()
+  args.push("-O#{opt_level}")
+  args.push("-w")
+  if ti.os != "windows"
+    args.push("-fPIC")
+  end
+  args.push("-c")
+  args.push(c_path)
+  args.push("-o")
+  args.push(obj_out)
+
+  cands = Array[String].new()
+  if cc_opt.len > 0
+    cands.push(cc_opt)
+  else
+    env_cc = os.getenv("CC")
+    if env_cc != nil and env_cc.len > 0
+      cands.push(env_cc)
+    end
+    if os.os_name() == "macos" or os.os_name() == "freebsd"
+      cands.push("clang")
+      cands.push("cc")
+      cands.push("gcc")
+    else
+      cands.push("gcc")
+      cands.push("cc")
+      cands.push("clang")
+    end
+  end
+
+  rc = ib_try_cxx(cands, args)
+  if rc < 0
+    os.eputs("hlc: could not find a C compiler for V glue object compilation")
+    return false
+  end
+  if rc != 0
+    os.eputs("hlc: C compilation of V glue '#{c_path}' failed (exit #{rc})")
+    return false
+  end
+  true
+end
+
+def compile_foreign_glues(
+  glues: Array[ForeignGlueUnit],
+  icfg: InteropSection,
+  target_triple: String,
+  opt_level: I32,
+  freestanding_mode: Bool,
+  linker_opt: String,
+  cc_opt: String,
+  cache_dir: String,
+  no_cache: Bool,
+  out_extra_link: Array[String],
+  out_temp_objs: Array[String]
+) -> Bool
+  cpp_units = Array[ForeignGlueUnit].new()
+  v_units = Array[ForeignGlueUnit].new()
+  gi: Usize = 0
+  while gi < glues.len
+    if glues[gi].kind == "cpp"
+      cpp_units.push(glues[gi])
+    elsif glues[gi].kind == "v"
+      v_units.push(glues[gi])
+    end
+    gi += 1
+  end
+
+  if cpp_units.len == 0 and v_units.len == 0 and icfg.cpp_sources.len == 0
+    return true
+  end
+
+  if freestanding_mode
+    os.eputs("hlc: native C++/V runtime glue is not supported with '--freestanding' (POD/enum-only headers without glue remain allowed)")
+    return false
+  end
+
+  ti = ast.parse_target_triple(target_triple, os.os_name(), os.arch_name())
+  win_t = (ti.os == "windows")
+  is_msvc = (win_t and (linker_opt == "msvc" or (linker_opt.len == 0 and ti.abi == "msvc")))
+  obj_ext = ".o"
+  if win_t
+    obj_ext = ".obj"
+  end
+
+  eff_cache = ib_resolve_cache_dir(cache_dir)
+  if !no_cache
+    _ = os.mkdir_all(eff_cache)
+  end
+  pid = os.getpid()
+
+  # ==========================================================================
+  # 1. C++ glue units + explicit [interop] cpp_sources (+ optional sibling .cpp)
+  # ==========================================================================
+  extra_cpp_srcs = Array[String].new()
+  si: Usize = 0
+  while si < icfg.cpp_sources.len
+    extra_cpp_srcs.push(icfg.cpp_sources[si])
+    si += 1
+  end
+
+  ci: Usize = 0
+  while ci < cpp_units.len
+    u = cpp_units[ci]
+    hdr_dir = ib_path_dirname(u.orig_path)
+
+    gh = GlueHasher.new()
+    gh.feed_str("hl_cpp_glue_v1")
+    gh.feed_str(u.orig_path)
+    gh.feed_str(u.orig_src)
+    gh.feed_str(u.glue_src)
+    gh.feed_str(target_triple)
+    gh.feed_u64(opt_level.to_u64)
+    gh.feed_str(icfg.cpp_std)
+    gh.feed_str(icfg.cxx)
+    fi_h: Usize = 0
+    while fi_h < icfg.cpp_flags.len
+      gh.feed_str(icfg.cpp_flags[fi_h])
+      fi_h += 1
+    end
+    ii_h: Usize = 0
+    while ii_h < icfg.cpp_include.len
+      gh.feed_str(icfg.cpp_include[ii_h])
+      ii_h += 1
+    end
+    key = gh.hex16()
+
+    obj_path = ib_path_join(eff_cache, "hlcpp_#{key}#{obj_ext}")
+    if no_cache
+      obj_path = ib_path_join(os.temp_dir(), "hlcpp_#{pid}_#{ci}_#{key}#{obj_ext}")
+      out_temp_objs.push(obj_path)
+    end
+
+    if no_cache or !os.file_exists(obj_path)
+      tmp_cpp = ib_path_join(os.temp_dir(), "hlcpp_#{pid}_#{ci}_#{key}.cpp")
+      tmp_obj = "#{obj_path}.tmp.#{pid}#{obj_ext}"
+      if os.write_file(tmp_cpp, u.glue_src) != 0
+        os.eputs("hlc: failed to write temporary C++ glue '#{tmp_cpp}'")
+        return false
+      end
+      ok_c = ib_compile_cpp_file(tmp_cpp, tmp_obj, hdr_dir, icfg, ti, opt_level, is_msvc)
+      _ = os.remove_file(tmp_cpp)
+      if !ok_c
+        _ = os.remove_file(tmp_obj)
+        return false
+      end
+      if !os.rename_file(tmp_obj, obj_path)
+        _ = os.remove_file(tmp_obj)
+        os.eputs("hlc: failed to store compiled C++ glue object '#{obj_path}'")
+        return false
+      end
+    end
+    out_extra_link.push(obj_path)
+
+    if icfg.auto_sibling_cpp
+      sib = "#{ib_strip_ext(u.orig_path)}.cpp"
+      if os.file_exists(sib) and !ib_has_str(extra_cpp_srcs, sib)
+        extra_cpp_srcs.push(sib)
+      end
+    end
+    ci += 1
+  end
+
+  # Compile explicit [interop] cpp_sources (and any auto_sibling_cpp matches)
+  esi: Usize = 0
+  while esi < extra_cpp_srcs.len
+    sp = extra_cpp_srcs[esi]
+    ssrc = os.read_file(sp)
+    if ssrc == nil
+      os.eputs("hlc: cannot read [interop] C++ source '#{sp}'")
+      return false
+    end
+    gh_s = GlueHasher.new()
+    gh_s.feed_str("hl_cpp_src_v1")
+    gh_s.feed_str(sp)
+    if ssrc != nil
+      gh_s.feed_str(ssrc)
+    end
+    gh_s.feed_str(target_triple)
+    gh_s.feed_u64(opt_level.to_u64)
+    gh_s.feed_str(icfg.cpp_std)
+    gh_s.feed_str(icfg.cxx)
+    fi_s: Usize = 0
+    while fi_s < icfg.cpp_flags.len
+      gh_s.feed_str(icfg.cpp_flags[fi_s])
+      fi_s += 1
+    end
+    key_s = gh_s.hex16()
+
+    sobj = ib_path_join(eff_cache, "hlcppsrc_#{key_s}#{obj_ext}")
+    if no_cache
+      sobj = ib_path_join(os.temp_dir(), "hlcppsrc_#{pid}_#{esi}_#{key_s}#{obj_ext}")
+      out_temp_objs.push(sobj)
+    end
+    if no_cache or !os.file_exists(sobj)
+      tmp_sobj = "#{sobj}.tmp.#{pid}#{obj_ext}"
+      ok_s = ib_compile_cpp_file(sp, tmp_sobj, ib_path_dirname(sp), icfg, ti, opt_level, is_msvc)
+      if !ok_s
+        _ = os.remove_file(tmp_sobj)
+        return false
+      end
+      if !os.rename_file(tmp_sobj, sobj)
+        _ = os.remove_file(tmp_sobj)
+        os.eputs("hlc: failed to store compiled C++ source object '#{sobj}'")
+        return false
+      end
+    end
+    out_extra_link.push(sobj)
+    esi += 1
+  end
+
+  if (cpp_units.len > 0 or extra_cpp_srcs.len > 0) and !is_msvc
+    cpp_rt = "-lstdc++"
+    if ti.os == "macos" or ti.os == "freebsd"
+      cpp_rt = "-lc++"
+    end
+    if !ib_has_str(out_extra_link, cpp_rt) and !ib_has_str(out_extra_link, "-lstdc++") and !ib_has_str(out_extra_link, "-lc++")
+      out_extra_link.push(cpp_rt)
+    end
+  end
+
+  # ==========================================================================
+  # 2. V glue units (compiled together in ONE single V build -> single .o)
+  # ==========================================================================
+  if v_units.len > 0
+    v_gc = icfg.v_gc
+    if v_gc.len == 0
+      v_gc = "none"
+    end
+    v_bin = icfg.v_bin
+    if v_bin.len == 0
+      env_v = os.getenv("V_BIN")
+      if env_v != nil and env_v.len > 0
+        v_bin = env_v
+      else
+        v_bin = "v"
+      end
+    end
+
+    vh = GlueHasher.new()
+    vh.feed_str("hl_v_glue_v2")
+    vh.feed_str(target_triple)
+    vh.feed_u64(opt_level.to_u64)
+    vh.feed_str(v_gc)
+    vh.feed_str(v_bin)
+    vfi: Usize = 0
+    while vfi < icfg.v_flags.len
+      vh.feed_str(icfg.v_flags[vfi])
+      vfi += 1
+    end
+    vi: Usize = 0
+    while vi < v_units.len
+      vh.feed_str(v_units[vi].orig_path)
+      vh.feed_str(v_units[vi].orig_src)
+      vh.feed_str(v_units[vi].glue_src)
+      vh.feed_str(v_units[vi].v_mod_name)
+      vi += 1
+    end
+    vkey = vh.hex16()
+
+    v_obj = ib_path_join(eff_cache, "hlv_#{vkey}#{obj_ext}")
+    if no_cache
+      v_obj = ib_path_join(os.temp_dir(), "hlv_#{pid}_#{vkey}#{obj_ext}")
+      out_temp_objs.push(v_obj)
+    end
+
+    if no_cache or !os.file_exists(v_obj)
+      stage_dir = ib_path_join(os.temp_dir(), "hlv_stage_#{pid}_#{vkey}")
+      _ = os.remove_all(stage_dir)
+      if !os.mkdir_all(stage_dir)
+        os.eputs("hlc: failed to create V staging directory '#{stage_dir}'")
+        return false
+      end
+
+      # Determine whether all V units share one module name or span multiple modules
+      distinct_mods = Array[String].new()
+      vi = 0
+      while vi < v_units.len
+        mn = v_units[vi].v_mod_name
+        if mn.len == 0
+          mn = "main"
+        end
+        if !ib_has_str(distinct_mods, mn)
+          distinct_mods.push(mn)
+        end
+        vi += 1
+      end
+
+      if distinct_mods.len <= 1
+        vi = 0
+        while vi < v_units.len
+          vu = v_units[vi]
+          if os.write_file(ib_path_join(stage_dir, "u#{vi}_src.v"), vu.orig_src) != 0
+            _ = os.remove_all(stage_dir)
+            os.eputs("hlc: failed to stage V source '#{vu.orig_path}'")
+            return false
+          end
+          if vu.glue_src.len > 0
+            if os.write_file(ib_path_join(stage_dir, "u#{vi}_shim.v"), vu.glue_src) != 0
+              _ = os.remove_all(stage_dir)
+              os.eputs("hlc: failed to stage V shim for '#{vu.orig_path}'")
+              return false
+            end
+          end
+          vi += 1
+        end
+      else
+        if os.write_file(ib_path_join(stage_dir, "v.mod"), "Module {\n\tname: 'hlv_root'\n\tversion: '0.0.1'\n}\n") != 0
+          _ = os.remove_all(stage_dir)
+          return false
+        end
+        root_v = "module hlv_root\n"
+        dmi: Usize = 0
+        while dmi < distinct_mods.len
+          mname = distinct_mods[dmi]
+          mdir = ib_path_join(stage_dir, mname)
+          _ = os.mkdir_all(mdir)
+          root_v = root_v + "import #{mname} as _\n"
+          dmi += 1
+        end
+        root_v = root_v + "\n@[export: 'hlv_root_anchor_#{vkey}']\npub fn hlv_root_anchor() int { return 0 }\n"
+        if os.write_file(ib_path_join(stage_dir, "hlv_root.v"), root_v) != 0
+          _ = os.remove_all(stage_dir)
+          return false
+        end
+        vi = 0
+        while vi < v_units.len
+          vu = v_units[vi]
+          mn = vu.v_mod_name
+          if mn.len == 0
+            mn = "main"
+          end
+          mdir = ib_path_join(stage_dir, mn)
+          if os.write_file(ib_path_join(mdir, "u#{vi}_src.v"), vu.orig_src) != 0
+            _ = os.remove_all(stage_dir)
+            return false
+          end
+          if vu.glue_src.len > 0
+            if os.write_file(ib_path_join(mdir, "u#{vi}_shim.v"), vu.glue_src) != 0
+              _ = os.remove_all(stage_dir)
+              return false
+            end
+          end
+          vi += 1
+        end
+      end
+
+      tmp_vc = ib_path_join(os.temp_dir(), "hlv_#{pid}_#{vkey}.c")
+      v_args = Array[String].new()
+      v_args.push("-gc")
+      v_args.push(v_gc)
+      v_args.push("-d")
+      v_args.push("no_segfault_handler")
+      v_args.push("-shared")
+      vfj: Usize = 0
+      while vfj < icfg.v_flags.len
+        v_args.push(icfg.v_flags[vfj])
+        vfj += 1
+      end
+      v_args.push("-o")
+      v_args.push(tmp_vc)
+      v_args.push(stage_dir)
+
+      v_rc = os.run_argv(v_bin, v_args)
+      _ = os.remove_all(stage_dir)
+      if v_rc < 0
+        _ = os.remove_file(tmp_vc)
+        os.eputs("hlc: could not invoke V compiler '#{v_bin}' (install V or set [interop] v_bin / V_BIN)")
+        return false
+      end
+      if v_rc != 0
+        _ = os.remove_file(tmp_vc)
+        os.eputs("hlc: V glue compilation failed (exit #{v_rc})")
+        return false
+      end
+
+      tmp_vobj = "#{v_obj}.tmp.#{pid}#{obj_ext}"
+      ok_vc = ib_compile_v_c_file(tmp_vc, tmp_vobj, ti, opt_level, cc_opt)
+      _ = os.remove_file(tmp_vc)
+      if !ok_vc
+        _ = os.remove_file(tmp_vobj)
+        return false
+      end
+      if !os.rename_file(tmp_vobj, v_obj)
+        _ = os.remove_file(tmp_vobj)
+        os.eputs("hlc: failed to store compiled V glue object '#{v_obj}'")
+        return false
+      end
+    end
+
+    out_extra_link.push(v_obj)
+  end
+
+  true
+end

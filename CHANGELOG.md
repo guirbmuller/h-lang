@@ -4,6 +4,14 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
 
 ## [Unreleased]
 
+### Added
+- **Compiler-Integrated `.hpp`/`.h` and `.v` Imports (`compiler/{interop_str,interop_cpp,interop_v,interop_build,loader,manifest,main}.hln`, `tools/{hl_lsp,hl_bindgen_cpp,hl_bindgen_v}.hln`, `scripts/test-all.sh`, `bootstrap/hlc_seed*.c.gz`):**
+  - Factored the pure-H C/C++ header and V source parsers/binding generators out of `tools/hl_bindgen_cpp.hln` and `tools/hl_bindgen_v.hln` into self-contained `compiler/interop_cpp.hln`, `compiler/interop_v.hln`, and `compiler/interop_str.hln` modules (keeping `tools/hl_bindgen_cpp.hln` and `tools/hl_bindgen_v.hln` as thin CLI wrappers with full flag backwards compatibility and zero `std/` or `libclang` dependencies in `compiler/`).
+  - Enabled direct `import "header.hpp" as mod` (also `.hh`, `.hxx`, `.h`) and `import "module.v" as mod` in `compiler/loader.hln` and `tools/hl_lsp.hln` using H's existing `import` syntax (zero grammar or `SPEC.md` changes), synthesizing typed H modules in memory for compile-time checking, hover, and dot-completion.
+  - Added content-addressed automatic glue compilation and linking in `compiler/interop_build.hln` and `compiler/main.hln` (for `hlc build`, `hlc run`, `hlc test`, and direct compilation): compiles collision-free prefixed C++ glue objects (`hlcpp_<hash>_*`) and combines multiple imported `.v` modules into a single V glue object (`-gc none -d no_segfault_handler` by default, zero duplicate V runtime symbols).
+  - Added optional `[interop]` section in `h.toml` (`cxx`, `cpp_std`, `cpp_include`, `cpp_sources`, `cpp_flags`, `cpp_templates`, `auto_sibling_cpp`, `v_bin`, `v_gc`, `v_flags`).
+  - Regenerated compressed cold-start bootstrap seeds (`bootstrap/hlc_seed.c.gz` and `bootstrap/hlc_seed_nollvm.c.gz`).
+
 ## [0.5.4] - 2026-12-28
 
 ### Added

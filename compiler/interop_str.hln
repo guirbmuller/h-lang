@@ -1,0 +1,155 @@
+# Self-contained string helpers for compiler/interop_cpp.hln and compiler/interop_v.hln
+# (zero std/ dependencies so `compiler/` stays fully self-contained for C11 bootstrap).
+
+def is_ws_byte(b: U8) -> Bool
+  b == 32 or b == 9 or b == 10 or b == 13
+end
+
+def trim(s: String) -> String
+  start: Usize = 0
+  while start < s.len and is_ws_byte(s[start])
+    start += 1
+  end
+  stop = s.len
+  while stop > start and is_ws_byte(s[stop - 1])
+    stop -= 1
+  end
+  if start == 0 and stop == s.len
+    return s
+  end
+  if start >= stop
+    return ""
+  end
+  s.slice(start, stop).to_string
+end
+
+def starts_with(s: String, pfx: String) -> Bool
+  if pfx.len > s.len
+    return false
+  end
+  i: Usize = 0
+  while i < pfx.len
+    if s[i] != pfx[i]
+      return false
+    end
+    i += 1
+  end
+  true
+end
+
+def ends_with(s: String, sfx: String) -> Bool
+  if sfx.len > s.len
+    return false
+  end
+  off = s.len - sfx.len
+  i: Usize = 0
+  while i < sfx.len
+    if s[off + i] != sfx[i]
+      return false
+    end
+    i += 1
+  end
+  true
+end
+
+def index_of(s: String, needle: String) -> Usize?
+  if needle.len == 0
+    return 0
+  end
+  if needle.len > s.len
+    return nil
+  end
+  limit = s.len - needle.len
+  i: Usize = 0
+  while i <= limit
+    ok = true
+    j: Usize = 0
+    while j < needle.len
+      if s[i + j] != needle[j]
+        ok = false
+        break
+      end
+      j += 1
+    end
+    if ok
+      return i
+    end
+    i += 1
+  end
+  nil
+end
+
+def contains(s: String, needle: String) -> Bool
+  index_of(s, needle) != nil
+end
+
+def split(s: String, delim: U8) -> Array[String]
+  out = Array[String].new()
+  start: Usize = 0
+  i: Usize = 0
+  while i < s.len
+    if s[i] == delim
+      out.push(s.slice(start, i).to_string)
+      start = i + 1
+    end
+    i += 1
+  end
+  out.push(s.slice(start, s.len).to_string)
+  out
+end
+
+def join(parts: Array[String], sep: String) -> String
+  if parts.len == 0
+    return ""
+  end
+  if parts.len == 1
+    return parts[0]
+  end
+  total: Usize = 0
+  i: Usize = 0
+  while i < parts.len
+    total += parts[i].len
+    if i > 0
+      total += sep.len
+    end
+    i += 1
+  end
+  buf = Array[U8].new()
+  i = 0
+  while i < parts.len
+    if i > 0
+      si: Usize = 0
+      while si < sep.len
+        buf.push(sep[si])
+        si += 1
+      end
+    end
+    p = parts[i]
+    pi: Usize = 0
+    while pi < p.len
+      buf.push(p[pi])
+      pi += 1
+    end
+    i += 1
+  end
+  buf.as_slice.to_string
+end
+
+# Deterministic 32-bit FNV-1a hex tag (8 lowercase hex chars) for collision-free glue symbol prefixes.
+def fnv1a_hex8(s: String) -> String
+  h: U32 = 2166136261
+  i: Usize = 0
+  while i < s.len
+    h = (h ^ s[i].to_u32) * 16777619
+    i += 1
+  end
+  hex = "0123456789abcdef"
+  buf = Array[U8].new()
+  shift: I32 = 28
+  while shift >= 0
+    nib = ((h >> shift.to_u32) & 15).to_usize
+    buf.push(hex[nib])
+    shift -= 4
+  end
+  buf.as_slice.to_string
+end

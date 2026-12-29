@@ -14,6 +14,8 @@ import "../compiler/ast" as ast
 import "../compiler/parser" as parser
 import "../compiler/typecheck" as typecheck
 import "../compiler/manifest" as manifest
+import "../compiler/interop_cpp" as interop_cpp
+import "../compiler/interop_v" as interop_v
 import "hlproj_core" as proj
 
 extern "C" def c_std_handle(which: I32) -> I64 = "hl_file_std_handle"
@@ -771,7 +773,8 @@ class LspLoader
 
   def resolve_imp(parent_dir: String, imp_path: String) -> String
     w = imp_path
-    if !str.ends_with(imp_path, ".hln")
+    is_fgn = str.ends_with(imp_path, ".v") or str.ends_with(imp_path, ".hpp") or str.ends_with(imp_path, ".hh") or str.ends_with(imp_path, ".hxx") or str.ends_with(imp_path, ".h")
+    if !is_fgn and !str.ends_with(imp_path, ".hln")
       w = "#{imp_path}.hln"
     end
     dep_hit = manifest.mf_resolve_dep_import_path(@dep_names, @dep_dirs, imp_path)
@@ -832,7 +835,24 @@ class LspLoader
       vi += 1
     end
     @visiting.push(cp_self)
-    lex = Lexer.new(text)
+    parse_text = text
+    if str.ends_with(cp_self, ".hpp") or str.ends_with(cp_self, ".hh") or str.ends_with(cp_self, ".hxx") or str.ends_with(cp_self, ".h")
+      is_msvc_l = (@target_info.os == "windows" and @target_info.abi == "msvc")
+      insts_l = Array[String].new()
+      pdir_l = path_dir_lsp(cp_self)
+      if pdir_l.len > 0 and fs.exists("#{pdir_l}/h.toml")
+        mfl = manifest.load_manifest_data(pdir_l)
+        if mfl.found and mfl.err_msg == nil
+          insts_l = mfl.interop.cpp_templates
+        end
+      end
+      syn_cl = interop_cpp.synthesize_cpp_module(cp_self, text, is_msvc_l, false, insts_l)
+      parse_text = syn_cl.h_source
+    elsif str.ends_with(cp_self, ".v")
+      syn_vl = interop_v.synthesize_v_module(cp_self, text)
+      parse_text = syn_vl.h_source
+    end
+    lex = Lexer.new(parse_text)
     toks = lex.tokenize_all()
     lerr = lex.err_msg
     if lerr != nil
@@ -857,7 +877,7 @@ class LspLoader
     end
     p = Parser.new(toks)
     m = p.parse_module(-1, mname, cp_self, is_entry)
-    m.source = text
+    m.source = parse_text
     perr = p.err_msg
     if perr != nil
       if @err_msg == nil
