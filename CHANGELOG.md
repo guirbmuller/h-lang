@@ -5,6 +5,11 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
 ## [Unreleased]
 
 ### Added
+- **String, Map, and `@[nogc]` Pool Helpers (`std/str.hln`, `std/map.hln`, `std/nogc_collections.hln`, `tests/str_map_helpers_test.hln`, `tests/arena_and_nogc_collections_test.hln`):**
+  - Added `@[nogc] str.cmp(a: String, b: String) -> I32` for lexicographical byte ordering across strings.
+  - Added `get_or_put` on `StrIntMap` and `StrKeyMap[V]` to insert a default entry on miss and return the stored value in a single lookup path.
+  - Added `@[cfg(not(freestanding))]` `SlabPool[T]` (`SlabChunk`, `slab_pool_init[T](initial_chunk_cap: Usize = 256)`) with an intrusive O(1) free-list, geometric bump slabs, and leak-free `deinit()` for `@[nogc]` node-heavy workloads.
+  - Added unit tests covering `str.cmp`, `get_or_put`, and `SlabPool[T]` allocation, reuse, growth, and cleanup.
 - **Compiler-Integrated `.hpp`/`.h` and `.v` Imports (`compiler/{interop_str,interop_cpp,interop_v,interop_build,loader,manifest,main}.hln`, `tools/{hl_lsp,hl_bindgen_cpp,hl_bindgen_v}.hln`, `scripts/test-all.sh`, `bootstrap/hlc_seed*.c.gz`):**
   - Factored the pure-H C/C++ header and V source parsers/binding generators out of `tools/hl_bindgen_cpp.hln` and `tools/hl_bindgen_v.hln` into self-contained `compiler/interop_cpp.hln`, `compiler/interop_v.hln`, and `compiler/interop_str.hln` modules (keeping `tools/hl_bindgen_cpp.hln` and `tools/hl_bindgen_v.hln` as thin CLI wrappers with full flag backwards compatibility and zero `std/` or `libclang` dependencies in `compiler/`).
   - Enabled direct `import "header.hpp" as mod` (also `.hh`, `.hxx`, `.h`) and `import "module.v" as mod` in `compiler/loader.hln` and `tools/hl_lsp.hln` using H's existing `import` syntax (zero grammar or `SPEC.md` changes), synthesizing typed H modules in memory for compile-time checking, hover, and dot-completion.

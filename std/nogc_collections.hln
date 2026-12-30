@@ -1941,3 +1941,123 @@ def dedup_sorted_slice[T](s: Slice[T], eq: @[nogc] Fn(T, T) -> Bool) -> Usize
   end
   write_idx
 end
+
+# Fixed-size @[nogc] slab/pool allocator with an intrusive O(1) free-list and
+# geometrically growing backing chunks freed cleanly in deinit().
+@[cfg(not(freestanding))]
+priv struct SlabChunk
+  ptr: Ptr[U8]
+  len: Usize
+end
+
+@[cfg(not(freestanding))]
+struct SlabPool[T]
+  chunks: RawVec[SlabChunk]
+  free_head: Ptr[U8]?
+  cur: Ptr[U8]?
+  cur_end: Ptr[U8]?
+  slot_bytes: Usize
+  next_cap: Usize
+  live: Usize
+
+  @[nogc]
+  def len() -> Usize
+    @live
+  end
+
+  @[nogc]
+  mut def grow() -> Void
+    cap = @next_cap
+    if cap < 16
+      cap = 16
+    end
+    bytes = cap * @slot_bytes
+    sl = Heap.alloc_slice[U8](bytes)
+    _ = @chunks.push(SlabChunk.new(sl.ptr, sl.len))
+    @cur = sl.ptr
+    @cur_end = &sl.ptr[bytes]
+    if cap < 65536
+      grown = cap * 2
+      if grown > 65536
+        grown = 65536
+      end
+      @next_cap = grown
+    end
+  end
+
+  @[nogc]
+  mut def alloc() -> Ptr[T]
+    fh = @free_head
+    if fh != nil
+      next_slot = bitcast[Ptr[Ptr[U8]?]](fh).*
+      @free_head = next_slot
+      @live += 1
+      return bitcast[Ptr[T]](fh)
+    end
+    c = @cur
+    e = @cur_end
+    if c == nil or e == nil or c.to_usize + @slot_bytes > e.to_usize
+      self.grow()
+      c = @cur
+    end
+    p = c
+    if p == nil
+      c_abort()
+      return dangling_aligned_ptr[T]()
+    end
+    @cur = &p[@slot_bytes]
+    @live += 1
+    bitcast[Ptr[T]](p)
+  end
+
+  @[nogc]
+  mut def free(p: Ptr[T]) -> Void
+    slot = bitcast[Ptr[U8]](p)
+    bitcast[Ptr[Ptr[U8]?]](slot).* = @free_head
+    @free_head = slot
+    if @live > 0
+      @live -= 1
+    end
+  end
+
+  @[nogc]
+  mut def deinit() -> Void
+    i: Usize = 0
+    while i < @chunks.len
+      ch = @chunks.get(i)
+      Heap.free_slice(make_slice_view[U8](ch.ptr, ch.len))
+      i += 1
+    end
+    @chunks.deinit()
+    @free_head = nil
+    @cur = nil
+    @cur_end = nil
+    @live = 0
+  end
+end
+
+@[cfg(not(freestanding))]
+@[nogc]
+def slab_pool_init[T](initial_chunk_cap: Usize = 256) -> SlabPool[T]
+  cap = initial_chunk_cap
+  if cap < 16
+    cap = 16
+  end
+  ptr_sz = sizeof[Ptr[U8]]()
+  if ptr_sz < 8
+    ptr_sz = 8
+  end
+  tsz = sizeof[T]()
+  if tsz < ptr_sz
+    tsz = ptr_sz
+  end
+  al = alignof[T]()
+  if al < ptr_sz
+    al = ptr_sz
+  end
+  rem = tsz % al
+  if rem != 0
+    tsz += al - rem
+  end
+  SlabPool[T].new(raw_vec_init[SlabChunk](), nil, nil, nil, tsz, cap, 0)
+end

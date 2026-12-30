@@ -681,3 +681,55 @@ end
 def test_nogc_slice_algorithms() -> Void
   nogc_slice_algorithms_suite()
 end
+
+struct PoolNode
+  left: Ptr[PoolNode]?
+  right: Ptr[PoolNode]?
+  val: I64
+end
+
+@[nogc]
+def slab_pool_suite() -> Void
+  pool = nc.slab_pool_init[PoolNode](16)
+  defer pool.deinit()
+  t.assert_eq_u64(pool.len().to_u64, 0, "pool starts empty")
+
+  ptrs = StaticArray[Ptr[PoolNode]?, 40].zero()
+  i: Usize = 0
+  while i < 40
+    n = pool.alloc()
+    n.left = nil
+    n.right = nil
+    n.val = (i * 3 + 1).to_i64
+    ptrs[i] = n
+    i += 1
+  end
+  t.assert_eq_u64(pool.len().to_u64, 40, "pool grew across slabs")
+
+  first = ptrs[5]
+  first_addr: Usize = 0
+  if first != nil
+    t.assert_eq_i64(first.val, 16, "pool stored value intact")
+    first_addr = first.to_usize
+    pool.free(first)
+  end
+  t.assert_eq_u64(pool.len().to_u64, 39, "pool len decremented on free")
+  reused = pool.alloc()
+  t.assert_eq_u64(reused.to_usize.to_u64, first_addr.to_u64, "pool free-list reused freed slot")
+  reused.val = 99
+  t.assert_eq_u64(pool.len().to_u64, 40, "pool len restored after reuse")
+
+  i = 0
+  while i < 40
+    p = ptrs[i]
+    if p != nil
+      pool.free(p)
+    end
+    i += 1
+  end
+  t.assert_eq_u64(pool.len().to_u64, 0, "pool len zero after freeing all")
+end
+
+def test_slab_pool() -> Void
+  slab_pool_suite()
+end

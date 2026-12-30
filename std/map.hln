@@ -111,6 +111,41 @@ class StrIntMap
     self.get(key) != nil
   end
 
+  def get_or_put(key: String, default_val: I64) -> I64
+    if (@used + 1) * 10 >= @states.len * 7
+      if (@count + 1) * 10 >= @states.len * 5
+        self.rehash(@states.len * 2)
+      else
+        self.rehash(@states.len)
+      end
+    end
+    mask = @states.len.to_u64 - 1
+    idx = (fnv1a(key) & mask).to_usize
+    first_tomb: I64 = -1
+    while true
+      st = @states[idx]
+      if st == 0
+        target = idx
+        if first_tomb >= 0
+          target = first_tomb.to_usize
+        else
+          @used += 1
+        end
+        @keys[target] = key
+        @vals[target] = default_val
+        @states[target] = 1
+        @count += 1
+        return default_val
+      elsif st == 1 and @keys[idx] == key
+        return @vals[idx]
+      elsif st == 2 and first_tomb < 0
+        first_tomb = idx.to_i64
+      end
+      idx = ((idx.to_u64 + 1) & mask).to_usize
+    end
+    default_val
+  end
+
   def remove(key: String) -> Bool
     mask = @states.len.to_u64 - 1
     idx = (fnv1a(key) & mask).to_usize
@@ -470,6 +505,46 @@ class StrKeyMap[V]
 
   def has(key: String) -> Bool
     self.get(key) != nil
+  end
+
+  def get_or_put(key: String, default_val: V) -> V
+    if (@used + 1) * 10 >= @states.len * 7
+      if (@count + 1) * 10 >= @states.len * 5
+        self.rehash(@states.len * 2)
+      else
+        self.rehash(@states.len)
+      end
+    end
+    mask = @states.len.to_u64 - 1
+    idx = (fnv1a(key) & mask).to_usize
+    first_tomb: I64 = -1
+    while true
+      st = @states[idx]
+      if st == 0
+        target = idx
+        if first_tomb >= 0
+          target = first_tomb.to_usize
+        else
+          @used += 1
+        end
+        @keys[target] = key
+        @vals[target] = default_val
+        @states[target] = 1
+        @count += 1
+        return default_val
+      elsif st == 1 and @keys[idx] == key
+        ev = @vals[idx]
+        if ev != nil
+          return ev
+        end
+        @vals[idx] = default_val
+        return default_val
+      elsif st == 2 and first_tomb < 0
+        first_tomb = idx.to_i64
+      end
+      idx = ((idx.to_u64 + 1) & mask).to_usize
+    end
+    default_val
   end
 
   def remove(key: String) -> Bool
