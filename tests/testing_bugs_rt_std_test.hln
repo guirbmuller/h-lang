@@ -16,7 +16,7 @@ import "std/compress/bzip2" as bzip2
 import "std/compress/zip" as zip
 import "std/hash/crc32" as crc32
 import "../tools/hlfmt" as hlfmt
-import "../tools/hl_bindgen_cpp" as bindgen_cpp
+import "../compiler/interop_cpp" as bindgen_cpp
 import "../tools/hl_lsp" as lsp
 
 extern "C" def c_hl_file_seek(handle: I64, offset: I64, whence: I32) -> I64 = "hl_file_seek"

@@ -16,6 +16,7 @@ import ed25519
 import mcp_json
 import cert
 import mcp
+import interop_build
 
 def print_usage() -> Void
   os.eputs("Usage: hlc [build|run|test|check|cert-keygen|verify-cert] [file.hln|dir|cert.hlcert.json] [--mcp] [--mcp-root <dir>] [--mcp-allow-exec] [--emit-cert <path.hlcert.json>] [--cert-key <seed.key|hex>] [--pubkey <key.pub|hex>] [--require-sig] [--artifact <bin>] [--backend <llvm|c>] [--cfg <flag>] [--locked] [--offline] [--strict-memory] [-g] [-c] [--shared] [--static-lib] [--no-gc] [--freestanding] [--mem-profile] [--mem-trace] [--incremental] [--no-cache] [--clean-cache] [--cache-dir <dir>] [--def <file.def>] [-o <out>] [-O0|-O1|-O2|-O3] [-I <dir>] [--target <triple>] [--cpu <name>] [--pic|--no-pic|--reloc <mode>] [--visibility <viz>] [--symbol-prefix <pfx>] [--linker <gnu|msvc>] [--cc <bin>] [--sysroot <dir>] [--emit-llvm] [--emit-c] [--emit-c-header <path>] [--run] [-V|--version] [-l<lib>] [-L<dir>] [<extra.o|.obj|.s|.S|.a|.lib>] [--runtime <path>]")
@@ -134,6 +135,27 @@ def ensure_self_exe_digest() -> Bool
     return true
   end
   false
+end
+
+def path_is_under_dir(entry_path: String, dir_path: String) -> Bool
+  er = os.realpath_os(entry_path)
+  dr = os.realpath_os(dir_path)
+  if er.len == 0 or dr.len == 0
+    return false
+  end
+  dclean = strip_trailing_slash(dr)
+  if er.len <= dclean.len
+    return false
+  end
+  i: Usize = 0
+  while i < dclean.len
+    if er[i] != dclean[i]
+      return false
+    end
+    i += 1
+  end
+  sep = er[dclean.len]
+  sep == '/' or sep == '\\'
 end
 
 def resolve_cache_dir(cache_dir_opt: String) -> String
@@ -2079,7 +2101,10 @@ def run_test_file(
   backend: String,
   cfg_flags: Array[String],
   cc_opt: String,
-  sysroot_opt: String
+  sysroot_opt: String,
+  interop_cfg: InteropSection,
+  cache_dir: String,
+  no_cache: Bool
 ) -> Bool
   src = os.read_file(tfile)
   if src == nil
@@ -2200,6 +2225,7 @@ def run_test_file(
     cfi_t += 1
   end
   loader.set_target_info(ti_t)
+  loader.set_interop_cfg(interop_cfg)
   ii: Usize = 0
   while ii < inc_dirs.len
     loader.add_search_dir(inc_dirs[ii])
@@ -2249,8 +2275,25 @@ def run_test_file(
     return false
   end
 
-  link_rc = link_executable(obj_path, runtime_path, extra_link, exe_path, debug_info, target_triple, linker_opt, freestanding_mode, cc_opt, sysroot_opt)
+  test_link = Array[String].new()
+  tli: Usize = 0
+  while tli < extra_link.len
+    test_link.push(extra_link[tli])
+    tli += 1
+  end
+  test_temp_objs = Array[String].new()
+  if !interop_build.compile_foreign_glues(loader.foreign_glues, interop_cfg, target_triple, opt_level, freestanding_mode, linker_opt, cc_opt, cache_dir, no_cache, test_link, test_temp_objs)
+    _ = os.remove_file(obj_path)
+    return false
+  end
+
+  link_rc = link_executable(obj_path, runtime_path, test_link, exe_path, debug_info, target_triple, linker_opt, freestanding_mode, cc_opt, sysroot_opt)
   _ = os.remove_file(obj_path)
+  toi_t: Usize = 0
+  while toi_t < test_temp_objs.len
+    _ = os.remove_file(test_temp_objs[toi_t])
+    toi_t += 1
+  end
   if link_rc != 0
     os.eputs("hlc test: link failed for '#{tfile}'")
     return false
@@ -2283,7 +2326,10 @@ def run_test_suite(
   backend: String,
   cfg_flags: Array[String],
   cc_opt: String,
-  sysroot_opt: String
+  sysroot_opt: String,
+  interop_cfg: InteropSection,
+  cache_dir: String,
+  no_cache: Bool
 ) -> I32
   files = Array[String].new()
   tpath = target_path
@@ -2316,7 +2362,7 @@ def run_test_suite(
   failed_files: I64 = 0
   i: Usize = 0
   while i < files.len
-    if run_test_file(files[i], runtime_path, extra_link, inc_dirs, dep_names, dep_dirs, opt_level, debug_info, target_triple, cpu_name, reloc_mode, default_visibility, symbol_prefix, no_gc_mode, freestanding_mode, mem_profile_mode, mem_trace_mode, linker_opt, backend, cfg_flags, cc_opt, sysroot_opt)
+    if run_test_file(files[i], runtime_path, extra_link, inc_dirs, dep_names, dep_dirs, opt_level, debug_info, target_triple, cpu_name, reloc_mode, default_visibility, symbol_prefix, no_gc_mode, freestanding_mode, mem_profile_mode, mem_trace_mode, linker_opt, backend, cfg_flags, cc_opt, sysroot_opt, interop_cfg, cache_dir, no_cache)
       passed_files += 1
     else
       failed_files += 1
@@ -2818,9 +2864,11 @@ def main() -> I32
       end
     end
 
+    test_interop_cfg = InteropSection.new()
     if proj_dir.len > 0
       mcfg_t = manifest.load_manifest_data(proj_dir)
       if mcfg_t.found
+        test_interop_cfg = mcfg_t.interop
         mterr = mcfg_t.err_msg
         if mterr != nil
           os.eputs("hlc test: #{mterr}")
@@ -2882,10 +2930,11 @@ def main() -> I32
       runtime_path = detect_nogc_runtime_path(h_home, target_triple, linker_opt)
     end
 
-    return run_test_suite(test_target, runtime_path, extra_link, inc_dirs, dep_names, dep_dirs, opt_level, debug_info, target_triple, cpu_name, reloc_mode, default_visibility, symbol_prefix, no_gc_mode, freestanding_mode, mem_profile_mode, mem_trace_mode, linker_opt, backend, cfg_flags, cc_opt, sysroot_opt)
+    return run_test_suite(test_target, runtime_path, extra_link, inc_dirs, dep_names, dep_dirs, opt_level, debug_info, target_triple, cpu_name, reloc_mode, default_visibility, symbol_prefix, no_gc_mode, freestanding_mode, mem_profile_mode, mem_trace_mode, linker_opt, backend, cfg_flags, cc_opt, sysroot_opt, test_interop_cfg, active_cache_dir, no_cache_mode)
   end
 
   resolved_proj_dir = ""
+  active_interop_cfg = InteropSection.new()
   if input_path.len == 0 or (!has_suffix(input_path, ".hln") and os.file_exists("#{strip_trailing_slash(input_path)}/h.toml"))
     mproj = "."
     if input_path.len > 0
@@ -2894,6 +2943,7 @@ def main() -> I32
     mcfg = manifest.load_manifest_data(mproj)
     if mcfg.found
       resolved_proj_dir = mproj
+      active_interop_cfg = mcfg.interop
       merr = mcfg.err_msg
       if merr != nil
         os.eputs("hlc: #{merr}")
@@ -2960,6 +3010,31 @@ def main() -> I32
     return 1
   end
 
+  if resolved_proj_dir.len == 0
+    ep_dir = os.parent_dir_os(entry_path)
+    if ep_dir.len > 0 and os.file_exists("#{ep_dir}/h.toml")
+      mcfg_ep = manifest.load_manifest_data(ep_dir)
+      if mcfg_ep.found
+        merr_ep = mcfg_ep.err_msg
+        if merr_ep != nil
+          os.eputs("hlc: #{merr_ep}")
+          return 1
+        end
+        active_interop_cfg = mcfg_ep.interop
+      end
+    elsif os.file_exists("h.toml") and path_is_under_dir(entry_path, ".")
+      mcfg_cwd = manifest.load_manifest_data(".")
+      if mcfg_cwd.found
+        merr_cwd = mcfg_cwd.err_msg
+        if merr_cwd != nil
+          os.eputs("hlc: #{merr_cwd}")
+          return 1
+        end
+        active_interop_cfg = mcfg_cwd.interop
+      end
+    end
+  end
+
   if run_after and is_wasm_target(target_triple)
     os.eputs("hlc: 'run' / '--run' is not supported for WebAssembly target '#{target_triple}'")
     os.eputs("  = help: build a '.wasm' module with 'hlc --target #{target_triple} <file.hln>' and execute it in a WebAssembly runtime")
@@ -2977,6 +3052,7 @@ def main() -> I32
 
   loader = ModuleLoader.new()
   loader.set_target_info(ti_load)
+  loader.set_interop_cfg(active_interop_cfg)
   ii: Usize = 0
   while ii < inc_dirs.len
     loader.add_search_dir(inc_dirs[ii])
@@ -3223,9 +3299,20 @@ def main() -> I32
     end
   end
 
+  glue_temp_objs = Array[String].new()
+  if !interop_build.compile_foreign_glues(loader.foreign_glues, active_interop_cfg, target_triple, opt_level, freestanding_mode, linker_opt, cc_opt, active_cache_dir, no_cache_mode, extra_link, glue_temp_objs)
+    _ = os.remove_file(obj_path)
+    return 1
+  end
+
   if emit_static_lib
     ar_rc = build_static_archive(obj_path, extra_link, final_out, target_triple, linker_opt, cc_opt)
     _ = os.remove_file(obj_path)
+    gti_s: Usize = 0
+    while gti_s < glue_temp_objs.len
+      _ = os.remove_file(glue_temp_objs[gti_s])
+      gti_s += 1
+    end
     if ar_rc != 0
       os.eputs("hlc: static library archive failed for '#{final_out}'")
       return 1
@@ -3238,6 +3325,11 @@ def main() -> I32
 
   link_rc = link_binary(obj_path, runtime_path, extra_link, final_out, debug_info, target_triple, linker_opt, emit_shared, def_file, freestanding_mode, cc_opt, sysroot_opt)
   _ = os.remove_file(obj_path)
+  gti: Usize = 0
+  while gti < glue_temp_objs.len
+    _ = os.remove_file(glue_temp_objs[gti])
+    gti += 1
+  end
   if link_rc != 0
     os.eputs("hlc: link failed for '#{final_out}'")
     return 1

@@ -1,0 +1,30 @@
+import "std/map" as maps
+import "std/str" as str
+import "std/test" as t
+
+def test_str_cmp() -> Void
+  t.assert_eq_i64(str.cmp("alpha", "alpha").to_i64, 0, "equal strings compare 0")
+  t.assert_eq_i64(str.cmp("alpha", "beta").to_i64, -1, "alpha < beta")
+  t.assert_eq_i64(str.cmp("beta", "alpha").to_i64, 1, "beta > alpha")
+  t.assert_eq_i64(str.cmp("api", "api-v2").to_i64, -1, "shorter prefix < longer")
+  t.assert_eq_i64(str.cmp("api-v2", "api").to_i64, 1, "longer > shorter prefix")
+  t.assert_eq_i64(str.cmp("", "").to_i64, 0, "empty strings equal")
+end
+
+def test_map_get_or_put() -> Void
+  im = maps.StrIntMap.new()
+  v1 = im.get_or_put("hits", 10)
+  t.assert_eq_i64(v1, 10, "StrIntMap get_or_put inserts default")
+  v2 = im.get_or_put("hits", 99)
+  t.assert_eq_i64(v2, 10, "StrIntMap get_or_put keeps existing")
+  im.set("hits", v2 + 1)
+  t.assert_eq_i64(im.get_or_put("hits", 0), 11, "StrIntMap get_or_put sees updated value")
+  t.assert_eq_u64(im.len().to_u64, 1, "StrIntMap len remains 1")
+
+  sm = maps.StrKeyMap[I64].new()
+  s1 = sm.get_or_put("a", 42)
+  t.assert_eq_i64(s1, 42, "StrKeyMap get_or_put inserts default")
+  s2 = sm.get_or_put("a", 7)
+  t.assert_eq_i64(s2, 42, "StrKeyMap get_or_put keeps existing")
+  t.assert_eq_u64(sm.len().to_u64, 1, "StrKeyMap len remains 1")
+end

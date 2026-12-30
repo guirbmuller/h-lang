@@ -1843,6 +1843,157 @@ EOF
   echo "  Bidirectional V <-> H interop passed (direct -gc none, GC + --emit-v-shim, V -> H manual & --from-h)"
 fi
 
+# Native compiler-integrated imports (.hpp, .h, and multi-module .v) + [interop] manifest + hl-lsp
+mkdir -p "$TMP_DIR/native_interop"
+cat << 'EOF' > "$TMP_DIR/native_interop/h.toml"
+[package]
+name = "native_interop_proj"
+version = "0.1.0"
+entry = "main.hln"
+
+[interop]
+cpp_std = "c++17"
+cpp_sources = ["extra_impl.cpp"]
+cpp_templates = ["scale_t:double"]
+auto_sibling_cpp = true
+EOF
+cat << 'EOF' > "$TMP_DIR/native_interop/vec.hpp"
+#pragma once
+#include <stdexcept>
+
+struct PodPt { int x; int y; };
+
+class Accum {
+  int val;
+public:
+  Accum(int init) : val(init) {}
+  void add(int d) {
+    if (d < 0) throw std::runtime_error("neg");
+    val += d;
+  }
+  int get() const { return val; }
+};
+
+template <typename T>
+T scale_t(T v, T k) { return v * k; }
+EOF
+cat << 'EOF' > "$TMP_DIR/native_interop/extra.hpp"
+#pragma once
+int extra_mul(int a, int b);
+EOF
+cat << 'EOF' > "$TMP_DIR/native_interop/extra_impl.cpp"
+#include "extra.hpp"
+int extra_mul(int a, int b) { return a * b; }
+EOF
+cat << 'EOF' > "$TMP_DIR/native_interop/sib.hpp"
+#pragma once
+int sib_inc(int x);
+EOF
+cat << 'EOF' > "$TMP_DIR/native_interop/sib.cpp"
+#include "sib.hpp"
+int sib_inc(int x) { return x + 1; }
+EOF
+cat << 'EOF' > "$TMP_DIR/native_interop/capi.h"
+#pragma once
+static inline int c_add_ten(int x) { return x + 10; }
+EOF
+cat << 'EOF' > "$TMP_DIR/native_interop/main.hln"
+import "vec.hpp" as vec
+import "extra.hpp" as extra
+import "sib.hpp" as sib
+import "capi.h" as capi
+
+def main() -> I32
+  p = PodPt.new(3, 4)
+  acc = Accum.new(10)
+  defer acc.destroy()
+  acc.add(32)
+  acc.add(-1)
+  err_s = vec.last_error() ?? ""
+  sc = vec.scale_t_f64(2.5, 4.0)
+  em = extra.extra_mul(6, 7)
+  si = sib.sib_inc(41)
+  ca = capi.c_add_ten(5)
+  puts("native_cpp pod=#{p.x + p.y} acc=#{acc.get()} err=#{err_s} sc=#{sc} em=#{em} si=#{si} ca=#{ca}")
+  0
+end
+EOF
+ncpp_out="$("$HLC" run "$TMP_DIR/native_interop" --runtime "$RT")"
+if [ "$ncpp_out" != "native_cpp pod=7 acc=42 err=neg sc=10 em=42 si=42 ca=15" ]; then
+  echo "FAIL: native .hpp/.h import got '$ncpp_out'" >&2
+  exit 1
+fi
+# Second run exercises cached glue objects
+ncpp_out2="$("$HLC" run "$TMP_DIR/native_interop" --runtime "$RT")"
+if [ "$ncpp_out2" != "$ncpp_out" ]; then
+  echo "FAIL: cached native .hpp/.h import got '$ncpp_out2'" >&2
+  exit 1
+fi
+if command -v v >/dev/null 2>&1; then
+  mkdir -p "$TMP_DIR/native_v_proj"
+  cat << 'EOF' > "$TMP_DIR/native_v_proj/calc.v"
+module calc
+pub struct Pair {
+pub:
+	a i64
+	b i64
+}
+pub fn (p Pair) sum() i64 { return p.a + p.b }
+pub fn safe_div(a i64, b i64) !i64 {
+	if b == 0 { return error('zero') }
+	return a / b
+}
+EOF
+  cat << 'EOF' > "$TMP_DIR/native_v_proj/util.v"
+module util
+pub fn triple(x i64) i64 { return x * 3 }
+EOF
+  cat << 'EOF' > "$TMP_DIR/native_v_proj/main.hln"
+import "std/result" as result
+import "calc.v" as calc
+import "util.v" as util
+
+def main() -> I32
+  vp = Pair.new(20, 22)
+  vs = calc.pair_sum(&vp)
+  d_ok = calc.safe_div(84, 2).unwrap_or(0)
+  d_err = calc.safe_div(84, 0).err_val() ?? ""
+  ut = util.triple(14)
+  puts("native_v vs=#{vs} dok=#{d_ok} derr=#{d_err} ut=#{ut}")
+  0
+end
+EOF
+  nv_out="$("$HLC" run "$TMP_DIR/native_v_proj/main.hln" --runtime "$RT")"
+  if [ "$nv_out" != "native_v vs=42 dok=42 derr=zero ut=42" ]; then
+    echo "FAIL: native multi-module .v import got '$nv_out'" >&2
+    exit 1
+  fi
+fi
+if [ -n "$PYTHON" ]; then
+  "$PYTHON" - "$BUILD_DIR/bin/hl-lsp" "$TMP_DIR/native_interop/main.hln" << 'PY'
+import json, pathlib, subprocess, sys
+lsp_bin, doc_path = sys.argv[1], pathlib.Path(sys.argv[2]).resolve()
+uri = doc_path.as_uri()
+text = doc_path.read_text()
+def frame(obj):
+    raw = json.dumps(obj).encode()
+    return f"Content-Length: {len(raw)}\r\n\r\n".encode() + raw
+payload = b"".join([
+    frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"rootUri": doc_path.parent.as_uri(), "capabilities": {}}}),
+    frame({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+    frame({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": uri, "languageId": "h", "version": 1, "text": text}}}),
+    frame({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {"textDocument": {"uri": uri}, "position": {"line": 12, "character": 12}}}),
+    frame({"jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": None}),
+    frame({"jsonrpc": "2.0", "method": "exit", "params": None}),
+])
+proc = subprocess.run([lsp_bin], input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+out = proc.stdout.decode(errors="replace")
+assert '"diagnostics":[]' in out.replace(" ", ""), f"expected zero LSP diagnostics for native .hpp imports: {out}"
+assert "scale_t_f64" in out or "F64" in out, f"expected hover info for imported C++ symbol: {out}"
+PY
+fi
+echo "  Native compiler-integrated imports (.hpp, .h, multi-module .v) and hl-lsp checks passed"
+
 echo "=== 9. Systems ABI, --no-gc libraries, inline/external asm, and negative typecheck gates ==="
 ver_out="$("$HLC" --version)"
 if [ "$ver_out" != "hlc 0.5.4" ]; then

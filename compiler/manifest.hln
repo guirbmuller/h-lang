@@ -544,6 +544,32 @@ class MemoryTarget
   end
 end
 
+class InteropSection
+  cxx: String
+  cpp_std: String
+  cpp_include: Array[String]
+  cpp_sources: Array[String]
+  cpp_flags: Array[String]
+  cpp_templates: Array[String]
+  auto_sibling_cpp: Bool
+  v_bin: String
+  v_gc: String
+  v_flags: Array[String]
+
+  def initialize()
+    @cxx = ""
+    @cpp_std = "c++17"
+    @cpp_include = Array[String].new()
+    @cpp_sources = Array[String].new()
+    @cpp_flags = Array[String].new()
+    @cpp_templates = Array[String].new()
+    @auto_sibling_cpp = false
+    @v_bin = ""
+    @v_gc = "none"
+    @v_flags = Array[String].new()
+  end
+end
+
 class ManifestData
   found: Bool
   dir_path: String
@@ -567,6 +593,7 @@ class ManifestData
   err_msg: String?
   memory: MemoryRequirements
   memory_explicit: Bool
+  interop: InteropSection
 
   def initialize()
     @found = false
@@ -591,6 +618,7 @@ class ManifestData
     @err_msg = nil
     @memory = MemoryRequirements.new()
     @memory_explicit = false
+    @interop = InteropSection.new()
   end
 
   def find_patch(dep_name: String) -> DepSpec?
@@ -899,6 +927,84 @@ def mf_parse_link_kv(lsec: LinkSection, k: String, rhs_raw: String) -> Bool
     return true
   end
   false
+end
+
+def mf_parse_interop_kv(cfg: ManifestData, dclean: String, mpath: String, k: String, rhs_raw: String) -> Void
+  ic = cfg.interop
+  if k == "cxx"
+    ic.cxx = mf_unquote(rhs_raw)
+  elsif k == "cpp_std"
+    ic.cpp_std = mf_unquote(rhs_raw)
+  elsif k == "v_bin"
+    ic.v_bin = mf_unquote(rhs_raw)
+  elsif k == "v_gc"
+    v = mf_unquote(rhs_raw)
+    if v != "none" and v != "boehm"
+      if cfg.err_msg == nil
+        cfg.err_msg = "invalid [interop] v_gc '#{v}' in #{mpath} (expected \"none\" or \"boehm\")"
+      end
+      return
+    end
+    ic.v_gc = v
+  elsif k == "auto_sibling_cpp"
+    t = mf_trim(rhs_raw)
+    if t == "true"
+      ic.auto_sibling_cpp = true
+    elsif t == "false"
+      ic.auto_sibling_cpp = false
+    else
+      if cfg.err_msg == nil
+        cfg.err_msg = "invalid [interop] auto_sibling_cpp '#{t}' in #{mpath} (expected true or false)"
+      end
+    end
+  elsif k == "cpp_include" or k == "include_dirs"
+    vals = mf_parse_string_list(rhs_raw)
+    i: Usize = 0
+    while i < vals.len
+      p = vals[i]
+      if dclean != "." and !mf_is_abs(p)
+        p = mf_join_dir(dclean, p)
+      end
+      ic.cpp_include.push(p)
+      i += 1
+    end
+  elsif k == "cpp_sources"
+    vals = mf_parse_string_list(rhs_raw)
+    i: Usize = 0
+    while i < vals.len
+      p = vals[i]
+      if dclean != "." and !mf_is_abs(p)
+        p = mf_join_dir(dclean, p)
+      end
+      ic.cpp_sources.push(p)
+      i += 1
+    end
+  elsif k == "cpp_flags"
+    vals = mf_parse_string_list(rhs_raw)
+    i: Usize = 0
+    while i < vals.len
+      ic.cpp_flags.push(vals[i])
+      i += 1
+    end
+  elsif k == "cpp_templates"
+    vals = mf_parse_string_list(rhs_raw)
+    i: Usize = 0
+    while i < vals.len
+      ic.cpp_templates.push(vals[i])
+      i += 1
+    end
+  elsif k == "v_flags"
+    vals = mf_parse_string_list(rhs_raw)
+    i: Usize = 0
+    while i < vals.len
+      ic.v_flags.push(vals[i])
+      i += 1
+    end
+  else
+    if cfg.err_msg == nil
+      cfg.err_msg = "unknown key '#{k}' in [interop] in #{mpath}"
+    end
+  end
 end
 
 def mf_is_valid_memory_model(v: String) -> Bool
@@ -1290,7 +1396,7 @@ def load_manifest_data(dir_path: String) -> ManifestData
       end
       if ln[0] == '[' and ln[ln.len - 1] == ']'
         section = mf_trim(ln.slice(1, ln.len - 1).to_string)
-        known_sec = (section == "package" or section == "build" or section == "memory" or section == "dependencies" or section == "dev-dependencies" or section == "patch" or mf_select_link_section(cfg, section) != nil)
+        known_sec = (section == "package" or section == "build" or section == "memory" or section == "interop" or section == "dependencies" or section == "dev-dependencies" or section == "patch" or mf_select_link_section(cfg, section) != nil)
         if !known_sec
           cfg.err_msg = "unknown manifest section '[#{section}]' in #{mpath}"
         elsif section == "memory"
@@ -1340,6 +1446,8 @@ def load_manifest_data(dir_path: String) -> ManifestData
           end
         elsif section == "memory"
           mf_parse_memory_kv(cfg, mpath, k, rhs_raw)
+        elsif section == "interop"
+          mf_parse_interop_kv(cfg, dclean, mpath, k, rhs_raw)
         else
           lsec = mf_select_link_section(cfg, section)
           if lsec != nil

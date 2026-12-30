@@ -8,6 +8,37 @@ import lexer
 import ast
 import parser
 import manifest
+import interop_cpp
+import interop_v
+
+def ml_foreign_kind(path: String) -> String
+  if ml_has_suffix(path, ".v")
+    return "v"
+  end
+  if ml_has_suffix(path, ".hpp") or ml_has_suffix(path, ".hh") or ml_has_suffix(path, ".hxx") or ml_has_suffix(path, ".h")
+    return "cpp"
+  end
+  ""
+end
+
+class ForeignGlueUnit
+  kind: String
+  orig_path: String
+  orig_src: String
+  glue_src: String
+  v_mod_name: String
+  sym_prefix: String
+
+  def initialize(
+    @kind: String,
+    @orig_path: String,
+    @orig_src: String,
+    @glue_src: String,
+    @v_mod_name: String,
+    @sym_prefix: String
+  )
+  end
+end
 
 def ml_has_suffix(s: String, suf: String) -> Bool
   if s.len < suf.len
@@ -187,6 +218,8 @@ class ModuleLoader
   dep_dirs: Array[String]
   h_home: String
   target_info: TargetInfo
+  interop_cfg: InteropSection
+  foreign_glues: Array[ForeignGlueUnit]
   err_msg: String?
   has_overlay: Bool
   overlay_path: String
@@ -202,6 +235,8 @@ class ModuleLoader
     @dep_dirs = Array[String].new()
     @h_home = ml_detect_h_home()
     @target_info = ast.parse_target_triple("", os.os_name(), os.arch_name())
+    @interop_cfg = InteropSection.new()
+    @foreign_glues = Array[ForeignGlueUnit].new()
     @err_msg = nil
     @has_overlay = false
     @overlay_path = ""
@@ -210,6 +245,10 @@ class ModuleLoader
 
   def set_target_info(ti: TargetInfo) -> Void
     @target_info = ti
+  end
+
+  def set_interop_cfg(icfg: InteropSection) -> Void
+    @interop_cfg = icfg
   end
 
   def set_overlay(raw_path: String, src_text: String) -> Void
@@ -261,7 +300,8 @@ class ModuleLoader
 
   def resolve_import_path(parent_dir: String, imp_path: String) -> String
     with_ext = imp_path
-    if !ml_has_suffix(imp_path, ".hln")
+    is_foreign = ml_foreign_kind(imp_path).len > 0
+    if !is_foreign and !ml_has_suffix(imp_path, ".hln")
       with_ext = "#{imp_path}.hln"
     end
     dep_hit = manifest.mf_resolve_dep_import_path(@dep_names, @dep_dirs, imp_path)
@@ -326,11 +366,32 @@ class ModuleLoader
 
     @visiting.push(file_path)
     if src != nil
-      lex = Lexer.new(src)
+      parse_src = src
+      fkind = ml_foreign_kind(file_path)
+      if fkind == "cpp"
+        is_msvc_cpp = (@target_info.os == "windows" and @target_info.abi == "msvc")
+        inc_hdr = os.realpath_os(file_path)
+        if inc_hdr.len == 0
+          inc_hdr = file_path
+        end
+        syn_c = interop_cpp.synthesize_cpp_module(inc_hdr, src, is_msvc_cpp, false, @interop_cfg.cpp_templates)
+        parse_src = syn_c.h_source
+        if syn_c.needs_glue
+          @foreign_glues.push(ForeignGlueUnit.new("cpp", inc_hdr, src, syn_c.cpp_glue, "", syn_c.sym_prefix))
+        end
+      elsif fkind == "v"
+        syn_v = interop_v.synthesize_v_module(file_path, src)
+        parse_src = syn_v.h_source
+        if syn_v.needs_v_build
+          @foreign_glues.push(ForeignGlueUnit.new("v", file_path, src, syn_v.v_shim, syn_v.v_mod_name, syn_v.shim_prefix))
+        end
+      end
+
+      lex = Lexer.new(parse_src)
       tokens = lex.tokenize_all()
       lerr = lex.err_msg
       if lerr != nil
-        self.set_err(diag.format_error(file_path, src, lex.err_line, lex.err_col, "lexer error", lerr))
+        self.set_err(diag.format_error(file_path, parse_src, lex.err_line, lex.err_col, "lexer error", lerr))
         _ = @visiting.pop
         return -1
       end
@@ -341,10 +402,10 @@ class ModuleLoader
       end
       p = Parser.new(tokens)
       m = p.parse_module(-1, mod_name, file_path, is_entry)
-      m.source = src
+      m.source = parse_src
       perr = p.err_msg
       if perr != nil
-        self.set_err(diag.format_error(file_path, src, p.err_line, p.err_col, "parse error", perr))
+        self.set_err(diag.format_error(file_path, parse_src, p.err_line, p.err_col, "parse error", perr))
         _ = @visiting.pop
         return -1
       end

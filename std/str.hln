@@ -67,6 +67,30 @@ def contains(s: String, needle: String) -> Bool
   index_of(s, needle) != nil
 end
 
+@[nogc]
+def cmp(a: String, b: String) -> I32
+  n = a.len
+  if b.len < n
+    n = b.len
+  end
+  i: Usize = 0
+  while i < n
+    if a[i] != b[i]
+      if a[i] < b[i]
+        return -1
+      end
+      return 1
+    end
+    i += 1
+  end
+  if a.len < b.len
+    return -1
+  elsif a.len > b.len
+    return 1
+  end
+  0
+end
+
 def trim(s: String) -> String
   start: Usize = 0
   while start < s.len and is_space(s[start])
