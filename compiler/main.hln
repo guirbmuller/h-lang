@@ -137,6 +137,27 @@ def ensure_self_exe_digest() -> Bool
   false
 end
 
+def path_is_under_dir(entry_path: String, dir_path: String) -> Bool
+  er = os.realpath_os(entry_path)
+  dr = os.realpath_os(dir_path)
+  if er.len == 0 or dr.len == 0
+    return false
+  end
+  dclean = strip_trailing_slash(dr)
+  if er.len <= dclean.len
+    return false
+  end
+  i: Usize = 0
+  while i < dclean.len
+    if er[i] != dclean[i]
+      return false
+    end
+    i += 1
+  end
+  sep = er[dclean.len]
+  sep == '/' or sep == '\\'
+end
+
 def resolve_cache_dir(cache_dir_opt: String) -> String
   if cache_dir_opt.len > 0
     return strip_trailing_slash(cache_dir_opt)
@@ -2993,12 +3014,22 @@ def main() -> I32
     ep_dir = os.parent_dir_os(entry_path)
     if ep_dir.len > 0 and os.file_exists("#{ep_dir}/h.toml")
       mcfg_ep = manifest.load_manifest_data(ep_dir)
-      if mcfg_ep.found and mcfg_ep.err_msg == nil
+      if mcfg_ep.found
+        merr_ep = mcfg_ep.err_msg
+        if merr_ep != nil
+          os.eputs("hlc: #{merr_ep}")
+          return 1
+        end
         active_interop_cfg = mcfg_ep.interop
       end
-    elsif os.file_exists("h.toml")
+    elsif os.file_exists("h.toml") and path_is_under_dir(entry_path, ".")
       mcfg_cwd = manifest.load_manifest_data(".")
-      if mcfg_cwd.found and mcfg_cwd.err_msg == nil
+      if mcfg_cwd.found
+        merr_cwd = mcfg_cwd.err_msg
+        if merr_cwd != nil
+          os.eputs("hlc: #{merr_cwd}")
+          return 1
+        end
         active_interop_cfg = mcfg_cwd.interop
       end
     end

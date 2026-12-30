@@ -99,11 +99,47 @@ priv def ib_strip_ext(p: String) -> String
   p
 end
 
+priv def ib_is_valid_v_mod_name(mn: String) -> Bool
+  if mn.len == 0
+    return false
+  end
+  i: Usize = 0
+  while i < mn.len
+    c = mn[i]
+    is_alpha = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_'
+    is_digit = (c >= '0' and c <= '9')
+    if i == 0
+      if !is_alpha
+        return false
+      end
+    elsif !is_alpha and !is_digit
+      return false
+    end
+    i += 1
+  end
+  true
+end
+
 priv def ib_resolve_cache_dir(cache_dir: String) -> String
   if cache_dir.len > 0
     return ib_path_join(cache_dir, "interop")
   end
-  ib_path_join(os.temp_dir(), "hl_interop_cache")
+  if os.os_name() == "windows"
+    la = os.getenv("LOCALAPPDATA")
+    if la != nil and la.len > 0
+      return ib_path_join(ib_path_join(la, "h"), "interop")
+    end
+  else
+    xdg = os.getenv("XDG_CACHE_HOME")
+    if xdg != nil and xdg.len > 0
+      return ib_path_join(ib_path_join(xdg, "h"), "interop")
+    end
+    home = os.getenv("HOME")
+    if home != nil and home.len > 0
+      return ib_path_join(ib_path_join(ib_path_join(home, ".cache"), "h"), "interop")
+    end
+  end
+  ib_path_join(os.temp_dir(), "hl_interop_cache_#{os.getpid()}")
 end
 
 priv def ib_try_cxx(cands: Array[String], args: Array[String]) -> I32
@@ -325,8 +361,9 @@ def compile_foreign_glues(
   end
 
   eff_cache = ib_resolve_cache_dir(cache_dir)
-  if !no_cache
-    _ = os.mkdir_all(eff_cache)
+  if !no_cache and !os.mkdir_all(eff_cache)
+    os.eputs("hlc: failed to create interop cache directory '#{eff_cache}'")
+    return false
   end
   pid = os.getpid()
 
@@ -554,8 +591,17 @@ def compile_foreign_glues(
         dmi: Usize = 0
         while dmi < distinct_mods.len
           mname = distinct_mods[dmi]
+          if !ib_is_valid_v_mod_name(mname)
+            _ = os.remove_all(stage_dir)
+            os.eputs("hlc: invalid V module name '#{mname}'")
+            return false
+          end
           mdir = ib_path_join(stage_dir, mname)
-          _ = os.mkdir_all(mdir)
+          if !os.mkdir_all(mdir)
+            _ = os.remove_all(stage_dir)
+            os.eputs("hlc: failed to create V module directory '#{mdir}'")
+            return false
+          end
           root_v = root_v + "import #{mname} as _\n"
           dmi += 1
         end
@@ -630,6 +676,9 @@ def compile_foreign_glues(
     end
 
     out_extra_link.push(v_obj)
+    if v_gc == "boehm" and !is_msvc and !ib_has_str(out_extra_link, "-lgc")
+      out_extra_link.push("-lgc")
+    end
   end
 
   true
