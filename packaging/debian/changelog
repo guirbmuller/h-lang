@@ -1,3 +1,12 @@
+h-lang (0.5.5-1~ppa1~noble1) noble; urgency=medium
+
+  * H 0.5.5: compiler-integrated .hpp/.h and .v imports in hlc and hl-lsp,
+    [interop] h.toml section, hardened user-private interop cache and V module
+    validation, scoped cwd h.toml loading, opt-in non-MSVC v_gc boehm -lgc
+    linking, and stdlib additions (str.cmp, map get_or_put, @[nogc] SlabPool).
+
+ -- @MAINTAINER@  Wed, 30 Dec 2026 03:56:00 -0600
+
 h-lang (0.5.4-1~ppa1~noble1) noble; urgency=medium
 
   * H 0.5.4: LLVM 15+ minimum with Debian 12/Ubuntu 22.04/24.04 compatibility,

@@ -4,6 +4,8 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-30
+
 ### Added
 - **String, Map, and `@[nogc]` Pool Helpers (`std/str.hln`, `std/map.hln`, `std/nogc_collections.hln`, `tests/str_map_helpers_test.hln`, `tests/arena_and_nogc_collections_test.hln`):**
   - Added `@[nogc] str.cmp(a: String, b: String) -> I32` for lexicographical byte ordering across strings.
@@ -16,6 +18,12 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
   - Added content-addressed automatic glue compilation and linking in `compiler/interop_build.hln` and `compiler/main.hln` (for `hlc build`, `hlc run`, `hlc test`, and direct compilation): compiles collision-free prefixed C++ glue objects (`hlcpp_<hash>_*`) and combines multiple imported `.v` modules into a single V glue object (`-gc none -d no_segfault_handler` by default, zero duplicate V runtime symbols).
   - Added optional `[interop]` section in `h.toml` (`cxx`, `cpp_std`, `cpp_include`, `cpp_sources`, `cpp_flags`, `cpp_templates`, `auto_sibling_cpp`, `v_bin`, `v_gc`, `v_flags`).
   - Regenerated compressed cold-start bootstrap seeds (`bootstrap/hlc_seed.c.gz` and `bootstrap/hlc_seed_nollvm.c.gz`).
+
+### Fixed
+- **Interop Cache Isolation, V Module Validation, and `h.toml` Scoping (`compiler/{interop_build,main}.hln`, `bootstrap/hlc_seed*.c.gz`):**
+  - Resolved the default interop glue cache via `LOCALAPPDATA\h\interop` (Windows), `XDG_CACHE_HOME/h/interop`, or `~/.cache/h/interop` (with a PID-scoped temp fallback) instead of shared `/tmp/hl_interop_cache`, and checked `os.mkdir_all` return values.
+  - Validated multi-module V staging directory names against `[A-Za-z_][A-Za-z0-9_]*` before creating directories, and linked `-lgc` for opt-in non-MSVC `v_gc = "boehm"`.
+  - Restricted cwd `h.toml` fallback loading via `path_is_under_dir` so standalone files outside cwd do not inherit unrelated `[interop]` settings, and reported manifest parse errors instead of ignoring them.
 
 ## [0.5.4] - 2026-12-28
 

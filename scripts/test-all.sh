@@ -1996,8 +1996,8 @@ echo "  Native compiler-integrated imports (.hpp, .h, multi-module .v) and hl-ls
 
 echo "=== 9. Systems ABI, --no-gc libraries, inline/external asm, and negative typecheck gates ==="
 ver_out="$("$HLC" --version)"
-if [ "$ver_out" != "hlc 0.5.4" ]; then
-  echo "FAIL: expected 'hlc 0.5.4' from --version, got '$ver_out'" >&2
+if [ "$ver_out" != "hlc 0.5.5" ]; then
+  echo "FAIL: expected 'hlc 0.5.5' from --version, got '$ver_out'" >&2
   exit 1
 fi
 
@@ -2329,8 +2329,8 @@ echo "  --no-gc static-lib (.a), shared (.so), .rodata COM vtable, win64 ABI, na
 echo "=== 10. Verified TLS 1.3 client & SHA-256 package manager (hlpkg seed/pin/sync/drop + hl-lsp) ==="
 HLPKG="$BUILD_DIR/bin/hlpkg"
 pkg_ver="$("$HLPKG" --version)"
-if [ "$pkg_ver" != "hlpkg 0.5.4" ]; then
-  echo "FAIL: expected 'hlpkg 0.5.4' from --version, got '$pkg_ver'" >&2
+if [ "$pkg_ver" != "hlpkg 0.5.5" ]; then
+  echo "FAIL: expected 'hlpkg 0.5.5' from --version, got '$pkg_ver'" >&2
   exit 1
 fi
 if command -v openssl >/dev/null 2>&1 && [ -n "$PYTHON" ]; then

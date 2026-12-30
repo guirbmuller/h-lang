@@ -4,7 +4,7 @@
 set -eu
 
 MODE="both"
-VERSION="0.5.4"
+VERSION="0.5.5"
 SERIES="noble"
 PPA_REV="1"
 OUT_DIR="dist-deb"
@@ -46,7 +46,7 @@ Usage: ./scripts/build-deb.sh [options]
 
 Options:
   --mode <source|binary|both>  Package artifacts to build (default: both)
-  --version <ver>              Upstream version (default: 0.5.4)
+  --version <ver>              Upstream version (default: 0.5.5)
   --series <codename>          Debian/Ubuntu target series (default: noble)
   --ppa-rev <n>                PPA upload revision number (default: 1)
   --out <dir>                  Output directory (default: dist-deb)
