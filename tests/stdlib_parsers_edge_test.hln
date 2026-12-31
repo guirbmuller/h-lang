@@ -21,6 +21,13 @@ def test_csv_trailing_comma_with_and_without_final_newline() -> Void
   check_csv_endings("\r\n")
 end
 
+def test_csv_doc_without_headers_starts_with_the_first_row() -> Void
+  rows = result.expect(csv.parse("a,b\n"), "parse headerless CSV")
+  doc = csv.CsvDoc.new(Array[String].new(), rows)
+  test.assert_eq_str(csv.stringify_doc(doc), "a,b\n", "no blank header row")
+  test.assert_eq_str(csv.stringify_doc(doc, ';'), "a;b\n", "keep the requested delimiter")
+end
+
 def test_toml_comments_and_escapes_in_nested_array() -> Void
   src = "[server.http]\nlabels = [\"a#b\", # first\n  \"line\\nend\",] # last\n"
   match toml.parse(src)
