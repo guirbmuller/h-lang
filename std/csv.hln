@@ -196,8 +196,8 @@ def stringify(rows: Array[Array[String]]) -> String
 end
 
 def stringify_doc(doc: CsvDoc, delim: U8 = ',') -> String
-  if doc.headers.len == 0 and doc.rows.len == 0
-    return ""
+  if doc.headers.len == 0
+    return stringify_with_delim(doc.rows, delim)
   end
   out = Array[U8].new()
   write_csv_row_into(doc.headers, delim, out)
