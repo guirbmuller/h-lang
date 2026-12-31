@@ -4661,6 +4661,13 @@ def count_slice(sl: Slice[I64]) -> I64
 end
 
 @[nogc]
+def make_static_nums(calls: Ptr[I64]) -> StaticArray[I32, 3]
+  calls.* = calls.* + 1
+  out: StaticArray[I32, 3] = [10, 20, 30]
+  out
+end
+
+@[nogc]
 def main() -> I32
   sum: I64 = 0
   for i in 0..5
@@ -4831,6 +4838,41 @@ def main() -> I32
   end
   if ar_sum != 6
     return 14
+  end
+
+  # StaticArray[T, N] iteration with mutation snapshot semantics
+  sa: StaticArray[I32, 3] = [1, 2, 3]
+  sa_sum: I32 = 0
+  for x in sa
+    sa_sum += x
+    sa[2] = 99
+  end
+  if sa_sum != 6 or sa[2] != 99
+    return 15
+  end
+
+  # Nested StaticArray iteration
+  r0: StaticArray[I32, 2] = [1, 2]
+  r1: StaticArray[I32, 2] = [3, 4]
+  mat: StaticArray[StaticArray[I32, 2], 2] = [r0, r1]
+  mat_sum: I32 = 0
+  for row in mat
+    for cell in row
+      mat_sum += cell
+    end
+  end
+  if mat_sum != 10
+    return 16
+  end
+
+  # Rvalue StaticArray helper is evaluated once
+  sa_calls: I64 = 0
+  sa_rv_sum: I32 = 0
+  for x in make_static_nums(&sa_calls)
+    sa_rv_sum += x
+  end
+  if sa_calls != 1 or sa_rv_sum != 60
+    return 17
   end
 
   0

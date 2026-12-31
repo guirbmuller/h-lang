@@ -2,6 +2,13 @@
 
 All notable changes to the H compiler (`hlc`), runtime, standard library, and developer tools are documented in this file and in [GitHub Releases](https://github.com/hlangdev/h-lang/releases).
 
+## [Unreleased]
+
+### Fixed
+- **C Backend `for .. in` Over `StaticArray[T, N]` (`compiler/c_emit.hln`, `scripts/test-all.sh`, `bootstrap/hlc_seed*.c.gz`):**
+  - Added `StaticArray[T, N]` iteration support to `--backend c` / `--emit-c` (matching `SPEC.md` and LLVM snapshot semantics by copying the array into a local C temp and indexing `.data[idx]` with `arr_len`), closing #27.
+  - Added regression coverage for mutation snapshot semantics, nested `StaticArray` loops, and single evaluation of rvalue helper calls across `-O0`/`-O2` `--no-gc` and `-O2` GC runs.
+
 ## [0.5.6] - 2026-12-31
 
 > **Security & Guidance Disclaimer:** This release keeps only pure-H integrity/checksum modules in `std/hash/` (`crc32`, `adler32`, legacy `sha1`, `sha256`, `sha384`, `sha512`, `sha3`) and delegates all asymmetric, certificate-signing, and TLS cryptography to the host system OpenSSL 3+ runtime (`libcrypto` / `libssl` on POSIX; `libcrypto-3-x64.dll` for certificates and Schannel for TLS on Windows). **H remains pre-1.0 software and has not been independently audited or FIPS 140-3 validated.** Do not rely on custom code for critical production secrets; for application cryptography use `hllibs/hl_openssl` (dynamic OpenSSL 3+ `libcrypto` `EVP_*` wrapper).

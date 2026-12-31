@@ -3019,6 +3019,15 @@ class CEmitter
             self.emit_line("uint8_t *#{dp_c} = #{st_c}.ptr;")
             self.emit_line("size_t #{len_c} = #{st_c}.len;")
             elem_expr = dp_c
+          elsif iv.ty.kind == TypeKind.static_array_t
+            elem_ty = iv.ty.inner
+            if elem_ty != nil
+              sa_c = self.fresh("_fsa")
+              self.emit_line("{")
+              self.emit_line("#{self.c_type(iv.ty)} #{sa_c} = #{iv.expr};")
+              self.emit_line("size_t #{len_c} = (size_t)#{iv.ty.arr_len}ULL;")
+              elem_expr = "#{sa_c}.data"
+            end
           else
             dp_ty_ok = false
             self.set_err(st.line, "--emit-c does not support 'for .. in' over '#{ast.type_mangle(iv.ty)}'")
