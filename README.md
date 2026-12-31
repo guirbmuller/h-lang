@@ -26,14 +26,14 @@
 `h-lang` is the repository for the **H** programming language (`.hln`).
 
 > [!WARNING]
-> **H** is pre-1.0, early software and has **not** been thoroughly security-tested or independently audited. Its syntax, grammar, and features are frozen, but do not treat the compiler, runtime, or built-in cryptographic modules as hardened for security-critical production workloads yet. See [SECURITY.md](SECURITY.md) for current scope and limitations.
+> **H** is pre-1.0, early software and has **not** been thoroughly security-tested or independently audited. Its syntax, grammar, and features are frozen, but do not treat the compiler, runtime, or TLS/certificate verification as hardened for security-critical production workloads yet. See [SECURITY.md](SECURITY.md) for current scope and limitations.
 
 ## Key Features of H
 - **Readable syntax:** `def ... end` blocks, `for ... in` loops, string interpolation, and method chaining
 - **Static typing & nil safety:** Non-nullable types by default, verified at compile time with `?`
 - **Native compilation:** Compiles ahead of time via LLVM or C (`--backend c`) to executables, `--shared`, and `--static-lib` for Linux, Windows, macOS, and FreeBSD, plus freestanding WebAssembly (`wasm32-unknown-unknown`) via LLVM and `wasm-ld`
 - **Flexible memory options:** Pure-H GC by default, plus `@[nogc]`, `with_arena` blocks, `--no-gc`, and `--freestanding`
-- **Foreign interop:** Direct C calls, `--emit-c-header`, and binding generators for C++ (`hl-bindgen-cpp`) and V (`hl-bindgen-v`)
+- **Foreign interop:** Direct C calls, direct `import` of C/C++ headers (`.hpp`/`.h`) and V modules (`.v`), `--emit-c-header`, and binding generators for C++ (`hl-bindgen-cpp`) and V (`hl-bindgen-v`)
 - **Integrated toolchain:** `hlc`, `hlpkg`, `hlfmt`, `hl-lsp`, `hlproj`, `hlcheck`, `hlrun`, `hlc test`, and `std/`
 - **Built-in MCP server:** `hlc --mcp` (stdio) for diagnostics, symbol and ABI inspection, IR and C-header emission, manifest checks, builds, and tests
 
@@ -89,6 +89,7 @@ curl -fsSL https://h-lang.dev/install.sh | sh
 ```powershell
 irm https://h-lang.dev/install.ps1 | iex
 ```
+A per-user `.msi` installer is also available on [GitHub Releases](https://github.com/hlangdev/h-lang/releases).
 
 **Ubuntu PPA (`x86_64`):**
 ```bash
