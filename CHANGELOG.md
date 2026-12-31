@@ -4,10 +4,24 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
 
 ## [Unreleased]
 
+### Added
+- **`hlfmt` Standard Input Support (`tools/hlfmt.hln`, `man/man1/hlfmt.1`, `scripts/test-all.sh`):**
+  - Added `hlfmt -` and `hlfmt --check -` to read H source from standard input, rejecting `--write -`, duplicate `-`, and mixed file arguments, with a regression test in `scripts/test-all.sh` (closes #6).
+- **Parser Edge-Case Coverage (`tests/stdlib_parsers_edge_test.hln`):**
+  - Added regression tests covering CSV record endings, nested TOML arrays, and Base64 tail padding (#23, closes #19).
+
 ### Fixed
 - **C Backend `for .. in` Over `StaticArray[T, N]` (`compiler/c_emit.hln`, `scripts/test-all.sh`, `bootstrap/hlc_seed*.c.gz`):**
   - Added `StaticArray[T, N]` iteration support to `--backend c` / `--emit-c` (matching `SPEC.md` and LLVM snapshot semantics by copying the array into a local C temp and indexing `.data[idx]` with `arr_len`), closing #27.
   - Added regression coverage for mutation snapshot semantics, nested `StaticArray` loops, and single evaluation of rvalue helper calls across `-O0`/`-O2` `--no-gc` and `-O2` GC runs.
+- **Embedded NUL Handling in Fuzz Entry Point (`tests/fuzz/driver.c`, `tests/fuzz/hlc_fuzz.hln`, `tests/fuzz_entry_test.hln`):**
+  - Handled embedded NUL bytes safely in the front-end fuzz harness and added `tests/fuzz_entry_test.hln` (#24, closes #8).
+
+### Changed
+- **Workflow Permissions (`.github/workflows/{ci,ci-freebsd,ci-macos,fuzz-nightly,release}.yml`):**
+  - Set least-privilege `permissions: { contents: read }` across all five workflows.
+- **Documentation (`SPEC.md`, `CONTRIBUTING.md`, `README.md`):**
+  - Clarified LLVM backend version, linker, and `NO_LLVM` wording in `SPEC.md`, noted local build/test expectations for pull requests in `CONTRIBUTING.md`, and updated the warning, foreign interop, and Windows MSI notes in `README.md`.
 
 ## [0.5.6] - 2026-12-31
 
@@ -43,7 +57,7 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
   - Added `hl_os_is_tty` in the POSIX and Win32 OS shims and a single-line ASCII progress bar on `stderr` across `parse`, `check`, `codegen`, `verify`, `opt`, `emit obj`, `emit c`/`cc`, `cached`, `interop`, `archive`, and `link` stages for builds and `hlc test` (rate-limited, cleared cleanly before diagnostics or program execution, and automatically disabled on non-TTY stderr, `CI`, or `TERM=dumb`; override with `HL_NO_PROGRESS=1` or `HL_PROGRESS=1`).
 - **Post-Quantum Cryptography & CNSA 2.0 Compliance Suite (`std/hash/{sha384,sha512,sha3}.hln`, `std/crypto/{aes256_gcm,ml_kem_1024,ml_dsa_87,lms,p384}.hln`, `runtime/hl_tls.c`, `std/tls.hln`, `compiler/{cert,main}.hln`, `scripts/{release_sign.hln,sign-release.sh,package-*.sh,install.sh}`, `tests/{cnsa2_primitives_test,cert_test}.hln`):**
   - *Guidance Note:* Implemented in response to the December 2026 NSA/CISA/ODNI/ONCD/NIST post-quantum cryptography joint statement and NSA CNSA 2.0 transition guidance.
-  - Added clean-room pure-H `@[nogc]` CNSA 2.0 cryptographic primitives (cross-verified byte-for-byte against OpenSSL 3.5.10 and NIST test vectors):
+  - Added from-scratch pure-H `@[nogc]` CNSA 2.0 cryptographic primitives (cross-verified byte-for-byte against OpenSSL 3.5.10 and NIST test vectors):
     - `std/hash/sha384` and `std/hash/sha512` (FIPS 180-4 SHA-384, SHA-512, HMAC-SHA-384, HMAC-SHA-512) and `std/hash/sha3` (FIPS 202 Keccak-f[1600], SHA3-256/384/512, streaming SHAKE128/SHAKE256).
     - `std/crypto/aes256_gcm` (FIPS 197 AES-256 + NIST SP 800-38D GCM AEAD with constant-time tag verification and output zeroing on failure).
     - `std/crypto/ml_kem_1024` (FIPS 203 ML-KEM-1024 key encapsulation with §7.2 encapsulation key validation and §7.3 implicit rejection).
@@ -61,7 +75,7 @@ All notable changes to the H compiler (`hlc`), runtime, standard library, and de
   - Replaced the 256-byte AES S-box lookup table in `aes256_gcm.hln` with an algebraic constant-time GF(2^8) inverse (`x^254`) and affine transform (zero secret-indexed table lookups), and added `volatile_store` zeroization of sensitive scratch buffers across all four modules.
   - Added `volatile_load` and `volatile_store` emission for `Ptr[T]` in `compiler/c_emit.hln` so `std/crypto/` zeroization compiles cleanly under both LLVM and `--backend c` / `NO_LLVM=1` (regenerated `bootstrap/hlc_seed*.c.gz`).
   - Added `tests/pqc_openssl_interop.sh` (bidirectional OpenSSL 3.5+ checks for ML-DSA-87, ML-KEM-1024, and P-384 ES384, gracefully skipping algorithms absent on the host OpenSSL) wired into `scripts/test-all.sh`, plus the FIPS 197 Appendix C.3 AES-256 block vector in `tests/cnsa2_primitives_test.hln`.
-  - Documented pure-H clean-room cryptography provenance in `THIRD_PARTY_NOTICES.txt` and added non-FIPS/audit/side-channel/TLS scope notes to `SECURITY.md`.
+  - Documented pure-H cryptography provenance in `THIRD_PARTY_NOTICES.txt` and added non-FIPS/audit/side-channel/TLS scope notes to `SECURITY.md`.
 - **LLVM Codegen Optimizations (`compiler/codegen.hln`, `bootstrap/hlc_seed*.c.gz`):**
   - Lowered `if` and `while` conditions containing short-circuit `and`, `or`, and `!` directly through `emit_cond_br` instead of funneling through `alloca i1` / `phi i1` (eliminating `freeze i1` in optimized loops while preserving flow-narrowing snapshots and `assign_gen` mutation checks).
   - Lowered small constant-size `Heap.alloc[T]()` calls under `--no-gc` (guarded strictly by `@no_gc_mode`, `!@freestanding_mode`, `!@mem_profile_mode`, `1 <= sizeof(T) <= 256`, and `align <= 16` on 64-bit / `<= 8` on 32-bit) to inline `malloc` + cold `noreturn` `abort()` + `llvm.memset(..., 0)`, allowing LLVM dead-store elimination to drop redundant zeroing when all fields are immediately overwritten while keeping zero-initialization intact otherwise (`Heap.alloc_slice[T]` remains on `calloc`).
