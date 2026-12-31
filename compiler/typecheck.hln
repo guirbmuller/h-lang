@@ -2035,6 +2035,79 @@ class TypeChecker
     nil
   end
 
+  def suggest_var(name: String) -> String
+    cands = Array[String].new()
+    li = @locals.len
+    while li > 0
+      li -= 1
+      cands.push(@locals[li].name)
+    end
+    gi: Usize = 0
+    while gi < @globals.len
+      gv = @globals[gi]
+      if gv.owner_mod == @cur_mod_id
+        cands.push(gv.name)
+      end
+      gi += 1
+    end
+    diag.diag_best_suggestion(name, cands)
+  end
+
+  def suggest_fn(name: String) -> String
+    cands = Array[String].new()
+    fi: Usize = 0
+    while fi < @fns.len
+      fe = @fns[fi]
+      if fe.owner_mod == @cur_mod_id
+        cands.push(fe.short_name)
+      elsif !fe.is_priv and @cur_mod_id >= 0 and @cur_mod_id.to_usize < @mods.len
+        m = @mods[@cur_mod_id.to_usize]
+        ii: Usize = 0
+        while ii < m.import_ids.len
+          if m.import_ids[ii] == fe.owner_mod
+            cands.push(fe.short_name)
+            break
+          end
+          ii += 1
+        end
+      end
+      fi += 1
+    end
+    diag.diag_best_suggestion(name, cands)
+  end
+
+  def suggest_member_in_mod(mid: I32, name: String) -> String
+    cands = Array[String].new()
+    fi: Usize = 0
+    while fi < @fns.len
+      fe = @fns[fi]
+      if fe.owner_mod == mid and (!fe.is_priv or mid == @cur_mod_id)
+        cands.push(fe.short_name)
+      end
+      fi += 1
+    end
+    gi: Usize = 0
+    while gi < @globals.len
+      gv = @globals[gi]
+      if gv.owner_mod == mid and (!gv.is_priv or mid == @cur_mod_id)
+        cands.push(gv.name)
+      end
+      gi += 1
+    end
+    diag.diag_best_suggestion(name, cands)
+  end
+
+  def add_undef_err_suggest(line: I64, focus: String, msg: String, sugg: String) -> Void
+    if sugg.len > 0
+      builtin_help = diag.diag_help_for("", "", line, 0, "type error", msg)
+      if builtin_help.len == 0
+        self.add_err_nh(line, focus, msg, "", "did you mean '#{sugg}'?")
+        return
+      end
+    end
+    self.add_err_focus(line, focus, msg)
+  end
+
   def is_atomic_elem_ty(ty: TypeRef, allow_ptr: Bool) -> Bool
     if allow_ptr and ty.kind == TypeKind.ptr_t
       return true
@@ -2639,6 +2712,104 @@ class TypeChecker
       words = 1
     end
     words
+  end
+
+  def tc_fixed_elem_bytes(ty: TypeRef) -> U64
+    pb = (@target_info.ptr_bits / 8).to_u64
+    if pb == 0
+      pb = 8
+    end
+    match ty.kind
+    when .bool_t, .i8_t, .u8_t
+      1
+    when .i16_t, .u16_t
+      2
+    when .i32_t, .u32_t, .f32_t
+      4
+    when .i64_t, .u64_t, .f64_t, .usize_t, .isize_t, .arena_t, .ptr_t, .array_t
+      pb
+    when .string_t, .slice_t, .iface_t
+      pb * 2
+    else
+      0
+    end
+  end
+
+  def tc_check_static_array_len(r_inn: TypeRef, n_u64: U64, line: I64) -> Bool
+    max_bytes: U64 = 1073741824
+    if n_u64 > max_bytes
+      self.add_err(line, "StaticArray size exceeds maximum supported size (1 GiB)")
+      return false
+    end
+    if !self.is_err_ty(r_inn)
+      esz = self.tc_fixed_elem_bytes(r_inn)
+      if esz > 0 and n_u64 > max_bytes / esz
+        self.add_err(line, "StaticArray size exceeds maximum supported size (1 GiB)")
+        return false
+      end
+    end
+    true
+  end
+
+  def tc_const_div_zero_err(e: Expr, depth: I32) -> String?
+    if depth > 64
+      return nil
+    end
+    match e.kind
+    when .unary
+      opd = e.lhs
+      if opd != nil
+        return self.tc_const_div_zero_err(opd, depth + 1)
+      end
+      return nil
+    when .binary
+      l = e.lhs
+      r = e.rhs
+      if l != nil and r != nil
+        if e.bop == BinOp.and_op
+          ld = self.tc_const_div_zero_err(l, depth + 1)
+          if ld != nil
+            return ld
+          end
+          lv = self.try_eval_const_int_d(l, depth + 1)
+          if lv != nil and lv == 0
+            return nil
+          end
+          return self.tc_const_div_zero_err(r, depth + 1)
+        end
+        if e.bop == BinOp.or_op
+          ld = self.tc_const_div_zero_err(l, depth + 1)
+          if ld != nil
+            return ld
+          end
+          lv = self.try_eval_const_int_d(l, depth + 1)
+          if lv != nil and lv != 0
+            return nil
+          end
+          return self.tc_const_div_zero_err(r, depth + 1)
+        end
+        ld = self.tc_const_div_zero_err(l, depth + 1)
+        if ld != nil
+          return ld
+        end
+        rd = self.tc_const_div_zero_err(r, depth + 1)
+        if rd != nil
+          return rd
+        end
+        if e.bop == BinOp.div or e.bop == BinOp.mod
+          rv = self.try_eval_const_int_d(r, depth + 1)
+          if rv != nil and rv == 0
+            if e.bop == BinOp.mod
+              return "modulo by zero in constant expression"
+            end
+            return "division by zero in constant expression"
+          end
+        end
+      end
+      return nil
+    else
+      return nil
+    end
   end
 
   def tc_type_size_bytes(ty: TypeRef) -> U64
@@ -4497,8 +4668,14 @@ class TypeChecker
               self.add_err(line, "StaticArray size N must be positive")
               return ast.type_static_array(r_inn, 1)
             end
+            if !self.tc_check_static_array_len(r_inn, ev_sa.to_u64, line)
+              return ast.type_static_array(r_inn, 1)
+            end
             return ast.type_static_array(r_inn, ev_sa.to_u64)
           end
+        end
+        if !self.tc_check_static_array_len(r_inn, t.arr_len, line)
+          return ast.type_static_array(r_inn, 1)
         end
         return ast.type_static_array(r_inn, t.arr_len)
       end
@@ -5977,6 +6154,12 @@ class TypeChecker
             gd.has_ty = true
             if gv != nil
               gv.ty = vt
+            end
+          end
+          if gd.is_const and !gd.is_extern
+            dz_err = self.tc_const_div_zero_err(iex, 0)
+            if dz_err != nil
+              self.add_err(gd.line, dz_err)
             end
           end
         end
@@ -7692,7 +7875,7 @@ class TypeChecker
       if gv != nil
         return gv.ty
       end
-      self.add_err(e.line, "undefined variable '#{e.text}'")
+      self.add_undef_err_suggest(e.line, e.text, "undefined variable '#{e.text}'", self.suggest_var(e.text))
       @err_ty
 
     when .ivar
@@ -7721,7 +7904,16 @@ class TypeChecker
         fe = self.find_visible_fn(e.text, e.line)
       end
       if fe == nil
-        self.add_err(e.line, "undefined function '#{e.text}' in '&' reference")
+        sugg_ref = ""
+        if e.aux.len > 0
+          tmod_s = self.find_import_alias(e.aux)
+          if tmod_s >= 0
+            sugg_ref = self.suggest_member_in_mod(tmod_s, e.text)
+          end
+        else
+          sugg_ref = self.suggest_fn(e.text)
+        end
+        self.add_undef_err_suggest(e.line, e.text, "undefined function '#{e.text}' in '&' reference", sugg_ref)
         return @err_ty
       end
       if fe != nil
@@ -7903,7 +8095,7 @@ class TypeChecker
                     end
                     return ast.type_fn_full(mfe.param_tys, mfe.ret_ty, mfe.is_nogc, mfe.callconv, mfe.is_variadic)
                   end
-                  self.add_err(e.line, "undefined variable or function '#{opd.text}' in module '#{lex.text}'")
+                  self.add_undef_err_suggest(e.line, opd.text, "undefined variable or function '#{opd.text}' in module '#{lex.text}'", self.suggest_member_in_mod(tmod, opd.text))
                   return @err_ty
                 end
               end
@@ -9516,7 +9708,7 @@ class TypeChecker
     end
 
     if @diags.len == d0
-      self.add_err(e.line, "undefined function '#{e.text}'")
+      self.add_undef_err_suggest(e.line, e.text, "undefined function '#{e.text}'", self.suggest_fn(e.text))
     end
     @err_ty
   end
@@ -10071,7 +10263,7 @@ class TypeChecker
             e.int_val = tmod.to_i64
             return self.check_fn_val_call(e, mgv_fn.ty, "mod_global_fn")
           end
-          self.add_err(e.line, "undefined function '#{e.text}' in module '#{rex.text}'")
+          self.add_undef_err_suggest(e.line, e.text, "undefined function '#{e.text}' in module '#{rex.text}'", self.suggest_member_in_mod(tmod, e.text))
           return @err_ty
         end
       end

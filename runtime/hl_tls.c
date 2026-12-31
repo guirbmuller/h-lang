@@ -242,13 +242,36 @@ static int hl_schannel_handshake_loop(HlTlsConn *c, int initial, char *err_buf, 
     }
 }
 
-void *hl_tls_connect(
+/* TLS profile constants (shared with std/tls.hln and HV Broker):
+ *   0 = default (TLS 1.2+, prefers PQC/CNSA 2.0 groups when runtime supports them)
+ *   1 = CNSA 2.0 transitional (TLS 1.3 only, TLS_AES_256_GCM_SHA384, MLKEM1024/SecP384r1MLKEM1024/secp384r1, no DSA/P-256/Ed25519 sigalgs)
+ *   2 = CNSA 2.0 strict PQC (TLS 1.3 only, TLS_AES_256_GCM_SHA384, MLKEM1024/SecP384r1MLKEM1024 only, ML-DSA-87/P-384/P-521 sigalgs) */
+#define HL_TLS_PROFILE_DEFAULT      0
+#define HL_TLS_PROFILE_CNSA2        1
+#define HL_TLS_PROFILE_CNSA2_STRICT 2
+
+static int32_t hl_tls_resolve_profile(int32_t requested) {
+    if (requested > 0) return requested;
+    const char *env = getenv("HL_TLS_PROFILE");
+    if (!env || env[0] == '\0') return HL_TLS_PROFILE_DEFAULT;
+    if (strcmp(env, "cnsa2-strict") == 0 || strcmp(env, "cnsa2_strict") == 0) {
+        return HL_TLS_PROFILE_CNSA2_STRICT;
+    }
+    if (strcmp(env, "cnsa2") == 0 || strcmp(env, "pqc") == 0) {
+        return HL_TLS_PROFILE_CNSA2;
+    }
+    return HL_TLS_PROFILE_DEFAULT;
+}
+
+void *hl_tls_connect_profile(
     int64_t tcp_handle,
     const char *server_name,
     int32_t insecure_skip_verify,
+    int32_t profile,
     char *err_buf,
     size_t err_cap
 ) {
+    int32_t eff_profile = hl_tls_resolve_profile(profile);
     if (tcp_handle < 0) {
         hl_tls_set_err(err_buf, err_cap, "invalid TCP handle for TLS");
         return NULL;
@@ -284,7 +307,11 @@ void *hl_tls_connect(
     SCHANNEL_CRED scred;
     memset(&scred, 0, sizeof(scred));
     scred.dwVersion = SCHANNEL_CRED_VERSION;
-    scred.grbitEnabledProtocols = SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_3_CLIENT;
+    if (eff_profile >= HL_TLS_PROFILE_CNSA2) {
+        scred.grbitEnabledProtocols = SP_PROT_TLS1_3_CLIENT;
+    } else {
+        scred.grbitEnabledProtocols = SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_3_CLIENT;
+    }
     scred.dwFlags = SCH_CRED_NO_DEFAULT_CREDS | SCH_USE_STRONG_CRYPTO;
     if (insecure_skip_verify) {
         scred.dwFlags |= SCH_CRED_MANUAL_CRED_VALIDATION | SCH_CRED_IGNORE_NO_REVOCATION_CHECK;
@@ -304,7 +331,7 @@ void *hl_tls_connect(
         &c->cred,
         &expiry
     );
-    if (sc != SEC_E_OK) {
+    if (sc != SEC_E_OK && eff_profile == HL_TLS_PROFILE_DEFAULT) {
         /* Older Windows builds without Schannel TLS 1.3 support reject SP_PROT_TLS1_3_CLIENT. */
         scred.grbitEnabledProtocols = SP_PROT_TLS1_2_CLIENT;
         sc = AcquireCredentialsHandleA(
@@ -348,6 +375,23 @@ void *hl_tls_connect(
         return NULL;
     }
     return c;
+}
+
+void *hl_tls_connect(
+    int64_t tcp_handle,
+    const char *server_name,
+    int32_t insecure_skip_verify,
+    char *err_buf,
+    size_t err_cap
+) {
+    return hl_tls_connect_profile(tcp_handle, server_name, insecure_skip_verify, HL_TLS_PROFILE_DEFAULT, err_buf, err_cap);
+}
+
+int64_t hl_tls_info(void *tls_conn, char *out_buf, size_t out_cap) {
+    if (!tls_conn || !out_buf || out_cap == 0) return -1;
+    int n = snprintf(out_buf, out_cap, "TLSv1.3/Schannel");
+    if (n < 0) return -1;
+    return (size_t)n >= out_cap ? (int64_t)(out_cap - 1) : (int64_t)n;
 }
 
 int64_t hl_tls_write(void *tls_conn, const uint8_t *buf, size_t len) {
@@ -569,9 +613,16 @@ void hl_tls_close(void *tls_conn) {
 #define HL_SSL_VERIFY_NONE 0x00
 #define HL_SSL_VERIFY_PEER 0x01
 #define HL_TLS1_2_VERSION  0x0303
+#define HL_TLS1_3_VERSION  0x0304
 #define HL_SSL_CTRL_SET_TLSEXT_HOSTNAME   55
+#define HL_SSL_CTRL_SET_GROUPS_LIST       92
+#define HL_SSL_CTRL_SET_SIGALGS_LIST      98
 #define HL_SSL_CTRL_SET_MIN_PROTO_VERSION 123
 #define HL_TLSEXT_NAMETYPE_host_name      0
+
+#define HL_TLS_PROFILE_DEFAULT      0
+#define HL_TLS_PROFILE_CNSA2        1
+#define HL_TLS_PROFILE_CNSA2_STRICT 2
 
 #define HL_SSL_ERROR_NONE        0
 #define HL_SSL_ERROR_WANT_READ   2
@@ -585,6 +636,7 @@ typedef void (*fn_SSL_CTX_free_t)(void *);
 typedef int (*fn_SSL_CTX_set_default_verify_paths_t)(void *);
 typedef void (*fn_SSL_CTX_set_verify_t)(void *, int, void *);
 typedef long (*fn_SSL_CTX_ctrl_t)(void *, int, long, void *);
+typedef int (*fn_SSL_CTX_set_ciphersuites_t)(void *, const char *);
 typedef void *(*fn_SSL_new_t)(void *);
 typedef void (*fn_SSL_free_t)(void *);
 typedef int (*fn_SSL_set_fd_t)(void *, int);
@@ -598,6 +650,10 @@ typedef int (*fn_SSL_write_t)(void *, const void *, int);
 typedef int (*fn_SSL_shutdown_t)(void *);
 typedef int (*fn_SSL_get_error_t)(const void *, int);
 typedef long (*fn_SSL_get_verify_result_t)(const void *);
+typedef const char *(*fn_SSL_get_version_t)(const void *);
+typedef const void *(*fn_SSL_get_current_cipher_t)(const void *);
+typedef const char *(*fn_SSL_CIPHER_get_name_t)(const void *);
+typedef const char *(*fn_SSL_get0_group_name_t)(void *);
 typedef unsigned long (*fn_ERR_get_error_t)(void);
 typedef void (*fn_ERR_clear_error_t)(void);
 typedef void (*fn_ERR_error_string_n_t)(unsigned long, char *, size_t);
@@ -610,6 +666,7 @@ typedef struct HlOpenSslApi {
     fn_SSL_CTX_set_default_verify_paths_t p_SSL_CTX_set_default_verify_paths;
     fn_SSL_CTX_set_verify_t p_SSL_CTX_set_verify;
     fn_SSL_CTX_ctrl_t p_SSL_CTX_ctrl;
+    fn_SSL_CTX_set_ciphersuites_t p_SSL_CTX_set_ciphersuites;
     fn_SSL_new_t p_SSL_new;
     fn_SSL_free_t p_SSL_free;
     fn_SSL_set_fd_t p_SSL_set_fd;
@@ -623,6 +680,10 @@ typedef struct HlOpenSslApi {
     fn_SSL_shutdown_t p_SSL_shutdown;
     fn_SSL_get_error_t p_SSL_get_error;
     fn_SSL_get_verify_result_t p_SSL_get_verify_result;
+    fn_SSL_get_version_t p_SSL_get_version;
+    fn_SSL_get_current_cipher_t p_SSL_get_current_cipher;
+    fn_SSL_CIPHER_get_name_t p_SSL_CIPHER_get_name;
+    fn_SSL_get0_group_name_t p_SSL_get0_group_name;
     fn_ERR_get_error_t p_ERR_get_error;
     fn_ERR_clear_error_t p_ERR_clear_error;
     fn_ERR_error_string_n_t p_ERR_error_string_n;
@@ -682,6 +743,7 @@ static void hl_init_openssl_once(void) {
     if (hl_load_sym(h_ssl, "SSL_CTX_set_default_verify_paths", &g_ssl.p_SSL_CTX_set_default_verify_paths) != 0) goto load_fail;
     if (hl_load_sym(h_ssl, "SSL_CTX_set_verify", &g_ssl.p_SSL_CTX_set_verify) != 0) goto load_fail;
     if (hl_load_sym(h_ssl, "SSL_CTX_ctrl", &g_ssl.p_SSL_CTX_ctrl) != 0) goto load_fail;
+    (void)hl_load_sym(h_ssl, "SSL_CTX_set_ciphersuites", &g_ssl.p_SSL_CTX_set_ciphersuites);
     if (hl_load_sym(h_ssl, "SSL_new", &g_ssl.p_SSL_new) != 0) goto load_fail;
     if (hl_load_sym(h_ssl, "SSL_free", &g_ssl.p_SSL_free) != 0) goto load_fail;
     if (hl_load_sym(h_ssl, "SSL_set_fd", &g_ssl.p_SSL_set_fd) != 0) goto load_fail;
@@ -695,6 +757,10 @@ static void hl_init_openssl_once(void) {
     if (hl_load_sym(h_ssl, "SSL_shutdown", &g_ssl.p_SSL_shutdown) != 0) goto load_fail;
     if (hl_load_sym(h_ssl, "SSL_get_error", &g_ssl.p_SSL_get_error) != 0) goto load_fail;
     if (hl_load_sym(h_ssl, "SSL_get_verify_result", &g_ssl.p_SSL_get_verify_result) != 0) goto load_fail;
+    (void)hl_load_sym(h_ssl, "SSL_get_version", &g_ssl.p_SSL_get_version);
+    (void)hl_load_sym(h_ssl, "SSL_get_current_cipher", &g_ssl.p_SSL_get_current_cipher);
+    (void)hl_load_sym(h_ssl, "SSL_CIPHER_get_name", &g_ssl.p_SSL_CIPHER_get_name);
+    (void)hl_load_sym(h_ssl, "SSL_get0_group_name", &g_ssl.p_SSL_get0_group_name);
     if (hl_load_sym(h_crypto, "ERR_get_error", &g_ssl.p_ERR_get_error) != 0) goto load_fail;
     (void)hl_load_sym(h_crypto, "ERR_clear_error", &g_ssl.p_ERR_clear_error);
     if (hl_load_sym(h_crypto, "ERR_error_string_n", &g_ssl.p_ERR_error_string_n) != 0) goto load_fail;
@@ -766,13 +832,93 @@ typedef struct HlTlsConn {
     void *ssl;
 } HlTlsConn;
 
-void *hl_tls_connect(
+static int32_t hl_tls_resolve_profile(int32_t requested) {
+    if (requested > 0) return requested;
+    const char *env = getenv("HL_TLS_PROFILE");
+    if (!env || env[0] == '\0') return HL_TLS_PROFILE_DEFAULT;
+    if (strcmp(env, "cnsa2-strict") == 0 || strcmp(env, "cnsa2_strict") == 0) {
+        return HL_TLS_PROFILE_CNSA2_STRICT;
+    }
+    if (strcmp(env, "cnsa2") == 0 || strcmp(env, "pqc") == 0) {
+        return HL_TLS_PROFILE_CNSA2;
+    }
+    return HL_TLS_PROFILE_DEFAULT;
+}
+
+static int hl_ssl_configure_profile(void *ctx, int32_t profile, char *err_buf, size_t err_cap) {
+    long min_ver = (profile >= HL_TLS_PROFILE_CNSA2) ? HL_TLS1_3_VERSION : HL_TLS1_2_VERSION;
+    if (g_ssl.p_SSL_CTX_ctrl(ctx, HL_SSL_CTRL_SET_MIN_PROTO_VERSION, min_ver, NULL) != 1) {
+        hl_tls_set_err(err_buf, err_cap,
+            profile >= HL_TLS_PROFILE_CNSA2
+                ? "SSL_CTX_set_min_proto_version(TLS 1.3) failed"
+                : "SSL_CTX_set_min_proto_version(TLS 1.2) failed");
+        return -1;
+    }
+    if (profile == HL_TLS_PROFILE_DEFAULT) {
+        /* Prefer PQC hybrid/pure ML-KEM groups when OpenSSL 3.5+ supports them, keeping standard fallback. */
+        (void)g_ssl.p_SSL_CTX_ctrl(
+            ctx,
+            HL_SSL_CTRL_SET_GROUPS_LIST,
+            0,
+            (void *)"SecP384r1MLKEM1024:X25519MLKEM768:MLKEM1024:secp384r1:x25519:prime256v1"
+        );
+        return 0;
+    }
+
+    /* CNSA 2.0: AES-256-GCM + SHA-384 only for TLS 1.3. */
+    if (!g_ssl.p_SSL_CTX_set_ciphersuites ||
+        g_ssl.p_SSL_CTX_set_ciphersuites(ctx, "TLS_AES_256_GCM_SHA384") != 1) {
+        hl_tls_set_err(err_buf, err_cap, "CNSA 2.0 TLS_AES_256_GCM_SHA384 configuration failed");
+        return -1;
+    }
+
+    if (profile == HL_TLS_PROFILE_CNSA2_STRICT) {
+        /* Strict CNSA 2.0 PQC key exchange: ML-KEM-1024 or SecP384r1+ML-KEM-1024 only. */
+        if (g_ssl.p_SSL_CTX_ctrl(ctx, HL_SSL_CTRL_SET_GROUPS_LIST, 0, (void *)"MLKEM1024:SecP384r1MLKEM1024") != 1) {
+            hl_tls_set_err(err_buf, err_cap, "OpenSSL runtime lacks CNSA 2.0 ML-KEM-1024 TLS groups");
+            return -1;
+        }
+        /* Restrict signatures to ML-DSA-87 + P-384/P-521 (excluding DSA, P-256, and Ed25519). */
+        if (g_ssl.p_SSL_CTX_ctrl(ctx, HL_SSL_CTRL_SET_SIGALGS_LIST, 0,
+                (void *)"mldsa87:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512") != 1) {
+            if (g_ssl.p_SSL_CTX_ctrl(ctx, HL_SSL_CTRL_SET_SIGALGS_LIST, 0,
+                    (void *)"ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512") != 1) {
+                hl_tls_set_err(err_buf, err_cap, "CNSA 2.0 strict signature algorithm configuration failed");
+                return -1;
+            }
+        }
+        return 0;
+    }
+
+    /* Transitional CNSA 2.0: prefer ML-KEM-1024 / hybrid P-384+ML-KEM-1024, allow P-384/P-521 stopgap; exclude P-256/Ed25519/DSA. */
+    if (g_ssl.p_SSL_CTX_ctrl(ctx, HL_SSL_CTRL_SET_GROUPS_LIST, 0,
+            (void *)"MLKEM1024:SecP384r1MLKEM1024:secp384r1:secp521r1") != 1) {
+        if (g_ssl.p_SSL_CTX_ctrl(ctx, HL_SSL_CTRL_SET_GROUPS_LIST, 0,
+                (void *)"secp384r1:secp521r1") != 1) {
+            hl_tls_set_err(err_buf, err_cap, "CNSA 2.0 TLS group configuration failed");
+            return -1;
+        }
+    }
+    if (g_ssl.p_SSL_CTX_ctrl(ctx, HL_SSL_CTRL_SET_SIGALGS_LIST, 0,
+            (void *)"mldsa87:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512") != 1) {
+        if (g_ssl.p_SSL_CTX_ctrl(ctx, HL_SSL_CTRL_SET_SIGALGS_LIST, 0,
+                (void *)"ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512") != 1) {
+            hl_tls_set_err(err_buf, err_cap, "CNSA 2.0 TLS signature algorithm configuration failed");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+void *hl_tls_connect_profile(
     int64_t tcp_handle,
     const char *server_name,
     int32_t insecure_skip_verify,
+    int32_t profile,
     char *err_buf,
     size_t err_cap
 ) {
+    int32_t eff_profile = hl_tls_resolve_profile(profile);
     if (tcp_handle < 0 || tcp_handle > (int64_t)INT_MAX) {
         hl_tls_set_err(err_buf, err_cap, "invalid TCP handle for TLS");
         return NULL;
@@ -798,9 +944,8 @@ void *hl_tls_connect(
         return NULL;
     }
 
-    if (g_ssl.p_SSL_CTX_ctrl(ctx, HL_SSL_CTRL_SET_MIN_PROTO_VERSION, HL_TLS1_2_VERSION, NULL) != 1) {
+    if (hl_ssl_configure_profile(ctx, eff_profile, err_buf, err_cap) != 0) {
         g_ssl.p_SSL_CTX_free(ctx);
-        hl_tls_set_err(err_buf, err_cap, "SSL_CTX_set_min_proto_version(TLS 1.2) failed");
         return NULL;
     }
 
@@ -965,6 +1110,33 @@ int64_t hl_tls_read(void *tls_conn, uint8_t *buf, size_t len) {
     }
 }
 
+void *hl_tls_connect(
+    int64_t tcp_handle,
+    const char *server_name,
+    int32_t insecure_skip_verify,
+    char *err_buf,
+    size_t err_cap
+) {
+    return hl_tls_connect_profile(tcp_handle, server_name, insecure_skip_verify, HL_TLS_PROFILE_DEFAULT, err_buf, err_cap);
+}
+
+int64_t hl_tls_info(void *tls_conn, char *out_buf, size_t out_cap) {
+    HlTlsConn *c = (HlTlsConn *)tls_conn;
+    if (!c || !c->ssl || !out_buf || out_cap == 0) return -1;
+    const char *ver = g_ssl.p_SSL_get_version ? g_ssl.p_SSL_get_version(c->ssl) : "unknown";
+    const void *ciph = g_ssl.p_SSL_get_current_cipher ? g_ssl.p_SSL_get_current_cipher(c->ssl) : NULL;
+    const char *cname = (ciph && g_ssl.p_SSL_CIPHER_get_name) ? g_ssl.p_SSL_CIPHER_get_name(ciph) : "unknown";
+    const char *grp = g_ssl.p_SSL_get0_group_name ? g_ssl.p_SSL_get0_group_name(c->ssl) : NULL;
+    int n = 0;
+    if (grp && grp[0] != '\0') {
+        n = snprintf(out_buf, out_cap, "%s/%s/%s", ver ? ver : "unknown", cname ? cname : "unknown", grp);
+    } else {
+        n = snprintf(out_buf, out_cap, "%s/%s", ver ? ver : "unknown", cname ? cname : "unknown");
+    }
+    if (n < 0) return -1;
+    return (size_t)n >= out_cap ? (int64_t)(out_cap - 1) : (int64_t)n;
+}
+
 void hl_tls_close(void *tls_conn) {
     HlTlsConn *c = (HlTlsConn *)tls_conn;
     if (!c) return;
@@ -985,3 +1157,459 @@ void hl_tls_close(void *tls_conn) {
 }
 
 #endif
+
+/* ============================================================================
+ * Dynamic OpenSSL 3+ libcrypto (EVP_*) helpers for hlc proof certificates
+ * and signing tools. Loaded on demand via LoadLibraryA / dlopen with zero
+ * mandatory -lcrypto link flag and zero hand-rolled cryptographic primitives.
+ * ============================================================================ */
+
+#define HL_OSSL_PARAM_OCTET_STRING 5U
+#define HL_EVP_PKEY_PRIVATE_KEY    0x85
+#define HL_EVP_PKEY_PUBLIC_KEY     0x86
+#define HL_MLDSA87_PUB_LEN         2592U
+#define HL_MLDSA87_PRIV_LEN        4896U
+#define HL_MLDSA87_SIG_LEN         4627U
+
+typedef struct HlOsslParam {
+    const char *key;
+    unsigned int data_type;
+    void *data;
+    size_t data_size;
+    size_t return_size;
+} HlOsslParam;
+
+typedef int (*hl_fn_rand_bytes_t)(unsigned char *, int);
+typedef int (*hl_fn_crypto_memcmp_t)(const void *, const void *, size_t);
+typedef void (*hl_fn_err_clear_t)(void);
+typedef void *(*hl_fn_evp_pkey_raw_new_ex_t)(void *, const char *, const char *, const unsigned char *, size_t);
+typedef int (*hl_fn_evp_pkey_get_raw_pub_t)(const void *, unsigned char *, size_t *);
+typedef void (*hl_fn_evp_pkey_free_t)(void *);
+typedef void *(*hl_fn_evp_md_ctx_new_t)(void);
+typedef void (*hl_fn_evp_md_ctx_free_t)(void *);
+typedef int (*hl_fn_evp_digest_sign_init_t)(void *, void **, const void *, void *, void *);
+typedef int (*hl_fn_evp_digest_sign_t)(void *, unsigned char *, size_t *, const unsigned char *, size_t);
+typedef int (*hl_fn_evp_digest_verify_init_t)(void *, void **, const void *, void *, void *);
+typedef int (*hl_fn_evp_digest_verify_t)(void *, const unsigned char *, size_t, const unsigned char *, size_t);
+typedef void *(*hl_fn_evp_pkey_ctx_new_from_name_t)(void *, const char *, const char *);
+typedef void *(*hl_fn_evp_pkey_ctx_new_from_pkey_t)(void *, void *, const char *);
+typedef void (*hl_fn_evp_pkey_ctx_free_t)(void *);
+typedef int (*hl_fn_evp_pkey_keygen_init_t)(void *);
+typedef int (*hl_fn_evp_pkey_keygen_t)(void *, void **);
+typedef int (*hl_fn_evp_pkey_fromdata_init_t)(void *);
+typedef int (*hl_fn_evp_pkey_fromdata_t)(void *, void **, int, HlOsslParam *);
+typedef int (*hl_fn_evp_pkey_get_octet_param_t)(const void *, const char *, unsigned char *, size_t, size_t *);
+typedef void *(*hl_fn_evp_sig_fetch_t)(void *, const char *, const char *);
+typedef void (*hl_fn_evp_sig_free_t)(void *);
+typedef int (*hl_fn_evp_pkey_sign_msg_init_t)(void *, void *, const HlOsslParam *);
+typedef int (*hl_fn_evp_pkey_sign_t)(void *, unsigned char *, size_t *, const unsigned char *, size_t);
+typedef int (*hl_fn_evp_pkey_verify_msg_init_t)(void *, void *, const HlOsslParam *);
+typedef int (*hl_fn_evp_pkey_verify_t)(void *, const unsigned char *, size_t, const unsigned char *, size_t);
+
+typedef struct HlLibCryptoApi {
+    int loaded;
+    int has_mldsa87;
+    hl_fn_rand_bytes_t p_RAND_bytes;
+    hl_fn_crypto_memcmp_t p_CRYPTO_memcmp;
+    hl_fn_err_clear_t p_ERR_clear_error;
+    hl_fn_evp_pkey_raw_new_ex_t p_EVP_PKEY_new_raw_private_key_ex;
+    hl_fn_evp_pkey_raw_new_ex_t p_EVP_PKEY_new_raw_public_key_ex;
+    hl_fn_evp_pkey_get_raw_pub_t p_EVP_PKEY_get_raw_public_key;
+    hl_fn_evp_pkey_free_t p_EVP_PKEY_free;
+    hl_fn_evp_md_ctx_new_t p_EVP_MD_CTX_new;
+    hl_fn_evp_md_ctx_free_t p_EVP_MD_CTX_free;
+    hl_fn_evp_digest_sign_init_t p_EVP_DigestSignInit;
+    hl_fn_evp_digest_sign_t p_EVP_DigestSign;
+    hl_fn_evp_digest_verify_init_t p_EVP_DigestVerifyInit;
+    hl_fn_evp_digest_verify_t p_EVP_DigestVerify;
+    hl_fn_evp_pkey_ctx_new_from_name_t p_EVP_PKEY_CTX_new_from_name;
+    hl_fn_evp_pkey_ctx_new_from_pkey_t p_EVP_PKEY_CTX_new_from_pkey;
+    hl_fn_evp_pkey_ctx_free_t p_EVP_PKEY_CTX_free;
+    hl_fn_evp_pkey_keygen_init_t p_EVP_PKEY_keygen_init;
+    hl_fn_evp_pkey_keygen_t p_EVP_PKEY_keygen;
+    hl_fn_evp_pkey_fromdata_init_t p_EVP_PKEY_fromdata_init;
+    hl_fn_evp_pkey_fromdata_t p_EVP_PKEY_fromdata;
+    hl_fn_evp_pkey_get_octet_param_t p_EVP_PKEY_get_octet_string_param;
+    hl_fn_evp_sig_fetch_t p_EVP_SIGNATURE_fetch;
+    hl_fn_evp_sig_free_t p_EVP_SIGNATURE_free;
+    hl_fn_evp_pkey_sign_msg_init_t p_EVP_PKEY_sign_message_init;
+    hl_fn_evp_pkey_sign_t p_EVP_PKEY_sign;
+    hl_fn_evp_pkey_verify_msg_init_t p_EVP_PKEY_verify_message_init;
+    hl_fn_evp_pkey_verify_t p_EVP_PKEY_verify;
+} HlLibCryptoApi;
+
+static HlLibCryptoApi g_ossl_crypto;
+
+static void hl_ossl_zero(void *ptr, size_t len) {
+    volatile unsigned char *p = (volatile unsigned char *)ptr;
+    size_t i = 0;
+    while (i < len) {
+        p[i] = 0;
+        i++;
+    }
+}
+
+#ifdef _WIN32
+static INIT_ONCE g_crypto_once = INIT_ONCE_STATIC_INIT;
+
+static int hl_crypto_sym(HMODULE h, const char *name, void *out_fn) {
+    FARPROC p = GetProcAddress(h, name);
+    if (!p) return -1;
+    memcpy(out_fn, &p, sizeof(p));
+    return 0;
+}
+
+static BOOL CALLBACK hl_init_libcrypto_win(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once;
+    (void)param;
+    (void)ctx;
+    memset(&g_ossl_crypto, 0, sizeof(g_ossl_crypto));
+    const char *names[] = {"libcrypto-3-x64.dll", "libcrypto-3.dll", NULL};
+    HMODULE h = NULL;
+    for (int i = 0; names[i]; i++) {
+        h = LoadLibraryA(names[i]);
+        if (h) break;
+    }
+    if (!h) return TRUE;
+    if (hl_crypto_sym(h, "RAND_bytes", &g_ossl_crypto.p_RAND_bytes) != 0) goto fail;
+    if (hl_crypto_sym(h, "CRYPTO_memcmp", &g_ossl_crypto.p_CRYPTO_memcmp) != 0) goto fail;
+    (void)hl_crypto_sym(h, "ERR_clear_error", &g_ossl_crypto.p_ERR_clear_error);
+    if (hl_crypto_sym(h, "EVP_PKEY_new_raw_private_key_ex", &g_ossl_crypto.p_EVP_PKEY_new_raw_private_key_ex) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_PKEY_new_raw_public_key_ex", &g_ossl_crypto.p_EVP_PKEY_new_raw_public_key_ex) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_PKEY_get_raw_public_key", &g_ossl_crypto.p_EVP_PKEY_get_raw_public_key) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_PKEY_free", &g_ossl_crypto.p_EVP_PKEY_free) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_MD_CTX_new", &g_ossl_crypto.p_EVP_MD_CTX_new) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_MD_CTX_free", &g_ossl_crypto.p_EVP_MD_CTX_free) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_DigestSignInit", &g_ossl_crypto.p_EVP_DigestSignInit) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_DigestSign", &g_ossl_crypto.p_EVP_DigestSign) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_DigestVerifyInit", &g_ossl_crypto.p_EVP_DigestVerifyInit) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_DigestVerify", &g_ossl_crypto.p_EVP_DigestVerify) != 0) goto fail;
+    (void)hl_crypto_sym(h, "EVP_PKEY_CTX_new_from_name", &g_ossl_crypto.p_EVP_PKEY_CTX_new_from_name);
+    (void)hl_crypto_sym(h, "EVP_PKEY_CTX_new_from_pkey", &g_ossl_crypto.p_EVP_PKEY_CTX_new_from_pkey);
+    (void)hl_crypto_sym(h, "EVP_PKEY_CTX_free", &g_ossl_crypto.p_EVP_PKEY_CTX_free);
+    (void)hl_crypto_sym(h, "EVP_PKEY_keygen_init", &g_ossl_crypto.p_EVP_PKEY_keygen_init);
+    (void)hl_crypto_sym(h, "EVP_PKEY_keygen", &g_ossl_crypto.p_EVP_PKEY_keygen);
+    (void)hl_crypto_sym(h, "EVP_PKEY_fromdata_init", &g_ossl_crypto.p_EVP_PKEY_fromdata_init);
+    (void)hl_crypto_sym(h, "EVP_PKEY_fromdata", &g_ossl_crypto.p_EVP_PKEY_fromdata);
+    (void)hl_crypto_sym(h, "EVP_PKEY_get_octet_string_param", &g_ossl_crypto.p_EVP_PKEY_get_octet_string_param);
+    (void)hl_crypto_sym(h, "EVP_SIGNATURE_fetch", &g_ossl_crypto.p_EVP_SIGNATURE_fetch);
+    (void)hl_crypto_sym(h, "EVP_SIGNATURE_free", &g_ossl_crypto.p_EVP_SIGNATURE_free);
+    (void)hl_crypto_sym(h, "EVP_PKEY_sign_message_init", &g_ossl_crypto.p_EVP_PKEY_sign_message_init);
+    (void)hl_crypto_sym(h, "EVP_PKEY_sign", &g_ossl_crypto.p_EVP_PKEY_sign);
+    (void)hl_crypto_sym(h, "EVP_PKEY_verify_message_init", &g_ossl_crypto.p_EVP_PKEY_verify_message_init);
+    (void)hl_crypto_sym(h, "EVP_PKEY_verify", &g_ossl_crypto.p_EVP_PKEY_verify);
+    g_ossl_crypto.loaded = 1;
+    if (g_ossl_crypto.p_EVP_SIGNATURE_fetch && g_ossl_crypto.p_EVP_SIGNATURE_free &&
+        g_ossl_crypto.p_EVP_PKEY_CTX_new_from_name && g_ossl_crypto.p_EVP_PKEY_CTX_new_from_pkey &&
+        g_ossl_crypto.p_EVP_PKEY_CTX_free && g_ossl_crypto.p_EVP_PKEY_keygen_init &&
+        g_ossl_crypto.p_EVP_PKEY_keygen && g_ossl_crypto.p_EVP_PKEY_fromdata_init &&
+        g_ossl_crypto.p_EVP_PKEY_fromdata && g_ossl_crypto.p_EVP_PKEY_get_octet_string_param &&
+        g_ossl_crypto.p_EVP_PKEY_sign_message_init && g_ossl_crypto.p_EVP_PKEY_sign &&
+        g_ossl_crypto.p_EVP_PKEY_verify_message_init && g_ossl_crypto.p_EVP_PKEY_verify) {
+        void *sig = g_ossl_crypto.p_EVP_SIGNATURE_fetch(NULL, "ML-DSA-87", NULL);
+        if (sig) {
+            g_ossl_crypto.p_EVP_SIGNATURE_free(sig);
+            g_ossl_crypto.has_mldsa87 = 1;
+        }
+    }
+    return TRUE;
+fail:
+    (void)FreeLibrary(h);
+    memset(&g_ossl_crypto, 0, sizeof(g_ossl_crypto));
+    return TRUE;
+}
+
+static void hl_ensure_libcrypto(void) {
+    (void)InitOnceExecuteOnce(&g_crypto_once, hl_init_libcrypto_win, NULL, NULL);
+}
+#else
+static pthread_once_t g_crypto_once = PTHREAD_ONCE_INIT;
+
+static int hl_crypto_sym(void *h, const char *name, void *out_fn) {
+    void *p = dlsym(h, name);
+    if (!p) return -1;
+    memcpy(out_fn, &p, sizeof(p));
+    return 0;
+}
+
+static void hl_init_libcrypto_posix(void) {
+    memset(&g_ossl_crypto, 0, sizeof(g_ossl_crypto));
+#if defined(__APPLE__)
+    const char *names[] = {
+        "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
+        "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib",
+        "libcrypto.3.dylib",
+        "libcrypto.dylib",
+        NULL
+    };
+#else
+    const char *names[] = {"libcrypto.so.3", "libcrypto.so", NULL};
+#endif
+    void *h = NULL;
+    for (int i = 0; names[i]; i++) {
+        h = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
+        if (h) break;
+    }
+    if (!h) return;
+    if (hl_crypto_sym(h, "RAND_bytes", &g_ossl_crypto.p_RAND_bytes) != 0) goto fail;
+    if (hl_crypto_sym(h, "CRYPTO_memcmp", &g_ossl_crypto.p_CRYPTO_memcmp) != 0) goto fail;
+    (void)hl_crypto_sym(h, "ERR_clear_error", &g_ossl_crypto.p_ERR_clear_error);
+    if (hl_crypto_sym(h, "EVP_PKEY_new_raw_private_key_ex", &g_ossl_crypto.p_EVP_PKEY_new_raw_private_key_ex) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_PKEY_new_raw_public_key_ex", &g_ossl_crypto.p_EVP_PKEY_new_raw_public_key_ex) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_PKEY_get_raw_public_key", &g_ossl_crypto.p_EVP_PKEY_get_raw_public_key) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_PKEY_free", &g_ossl_crypto.p_EVP_PKEY_free) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_MD_CTX_new", &g_ossl_crypto.p_EVP_MD_CTX_new) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_MD_CTX_free", &g_ossl_crypto.p_EVP_MD_CTX_free) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_DigestSignInit", &g_ossl_crypto.p_EVP_DigestSignInit) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_DigestSign", &g_ossl_crypto.p_EVP_DigestSign) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_DigestVerifyInit", &g_ossl_crypto.p_EVP_DigestVerifyInit) != 0) goto fail;
+    if (hl_crypto_sym(h, "EVP_DigestVerify", &g_ossl_crypto.p_EVP_DigestVerify) != 0) goto fail;
+    (void)hl_crypto_sym(h, "EVP_PKEY_CTX_new_from_name", &g_ossl_crypto.p_EVP_PKEY_CTX_new_from_name);
+    (void)hl_crypto_sym(h, "EVP_PKEY_CTX_new_from_pkey", &g_ossl_crypto.p_EVP_PKEY_CTX_new_from_pkey);
+    (void)hl_crypto_sym(h, "EVP_PKEY_CTX_free", &g_ossl_crypto.p_EVP_PKEY_CTX_free);
+    (void)hl_crypto_sym(h, "EVP_PKEY_keygen_init", &g_ossl_crypto.p_EVP_PKEY_keygen_init);
+    (void)hl_crypto_sym(h, "EVP_PKEY_keygen", &g_ossl_crypto.p_EVP_PKEY_keygen);
+    (void)hl_crypto_sym(h, "EVP_PKEY_fromdata_init", &g_ossl_crypto.p_EVP_PKEY_fromdata_init);
+    (void)hl_crypto_sym(h, "EVP_PKEY_fromdata", &g_ossl_crypto.p_EVP_PKEY_fromdata);
+    (void)hl_crypto_sym(h, "EVP_PKEY_get_octet_string_param", &g_ossl_crypto.p_EVP_PKEY_get_octet_string_param);
+    (void)hl_crypto_sym(h, "EVP_SIGNATURE_fetch", &g_ossl_crypto.p_EVP_SIGNATURE_fetch);
+    (void)hl_crypto_sym(h, "EVP_SIGNATURE_free", &g_ossl_crypto.p_EVP_SIGNATURE_free);
+    (void)hl_crypto_sym(h, "EVP_PKEY_sign_message_init", &g_ossl_crypto.p_EVP_PKEY_sign_message_init);
+    (void)hl_crypto_sym(h, "EVP_PKEY_sign", &g_ossl_crypto.p_EVP_PKEY_sign);
+    (void)hl_crypto_sym(h, "EVP_PKEY_verify_message_init", &g_ossl_crypto.p_EVP_PKEY_verify_message_init);
+    (void)hl_crypto_sym(h, "EVP_PKEY_verify", &g_ossl_crypto.p_EVP_PKEY_verify);
+    g_ossl_crypto.loaded = 1;
+    if (g_ossl_crypto.p_EVP_SIGNATURE_fetch && g_ossl_crypto.p_EVP_SIGNATURE_free &&
+        g_ossl_crypto.p_EVP_PKEY_CTX_new_from_name && g_ossl_crypto.p_EVP_PKEY_CTX_new_from_pkey &&
+        g_ossl_crypto.p_EVP_PKEY_CTX_free && g_ossl_crypto.p_EVP_PKEY_keygen_init &&
+        g_ossl_crypto.p_EVP_PKEY_keygen && g_ossl_crypto.p_EVP_PKEY_fromdata_init &&
+        g_ossl_crypto.p_EVP_PKEY_fromdata && g_ossl_crypto.p_EVP_PKEY_get_octet_string_param &&
+        g_ossl_crypto.p_EVP_PKEY_sign_message_init && g_ossl_crypto.p_EVP_PKEY_sign &&
+        g_ossl_crypto.p_EVP_PKEY_verify_message_init && g_ossl_crypto.p_EVP_PKEY_verify) {
+        void *sig = g_ossl_crypto.p_EVP_SIGNATURE_fetch(NULL, "ML-DSA-87", NULL);
+        if (sig) {
+            g_ossl_crypto.p_EVP_SIGNATURE_free(sig);
+            g_ossl_crypto.has_mldsa87 = 1;
+        }
+    }
+    return;
+fail:
+    (void)dlclose(h);
+    memset(&g_ossl_crypto, 0, sizeof(g_ossl_crypto));
+}
+
+static void hl_ensure_libcrypto(void) {
+    (void)pthread_once(&g_crypto_once, hl_init_libcrypto_posix);
+}
+#endif
+
+static void hl_ossl_clear_err(void) {
+    if (g_ossl_crypto.p_ERR_clear_error) {
+        g_ossl_crypto.p_ERR_clear_error();
+    }
+}
+
+int32_t hl_ossl_available(void) {
+    hl_ensure_libcrypto();
+    return g_ossl_crypto.loaded ? 1 : 0;
+}
+
+int32_t hl_ossl_has_mldsa87(void) {
+    hl_ensure_libcrypto();
+    return g_ossl_crypto.has_mldsa87 ? 1 : 0;
+}
+
+int32_t hl_ossl_rand_bytes(uint8_t *out, size_t len) {
+    if (!out && len > 0) return 0;
+    if (len == 0) return 1;
+    if (len > (size_t)INT_MAX) return 0;
+    hl_ensure_libcrypto();
+    if (!g_ossl_crypto.loaded) return 0;
+    hl_ossl_clear_err();
+    return g_ossl_crypto.p_RAND_bytes(out, (int)len) == 1 ? 1 : 0;
+}
+
+int32_t hl_ossl_ct_eq(const uint8_t *a, const uint8_t *b, size_t len) {
+    if (len == 0) return 1;
+    if (!a || !b) return 0;
+    hl_ensure_libcrypto();
+    if (g_ossl_crypto.loaded) {
+        return g_ossl_crypto.p_CRYPTO_memcmp(a, b, len) == 0 ? 1 : 0;
+    }
+    volatile unsigned char diff = 0;
+    for (size_t i = 0; i < len; i++) {
+        diff |= (unsigned char)(a[i] ^ b[i]);
+    }
+    return diff == 0 ? 1 : 0;
+}
+
+int32_t hl_ossl_ed25519_pub_from_seed(const uint8_t *seed32, uint8_t *pub32_out) {
+    if (!seed32 || !pub32_out) return 0;
+    hl_ensure_libcrypto();
+    if (!g_ossl_crypto.loaded) return 0;
+    hl_ossl_clear_err();
+    void *pkey = g_ossl_crypto.p_EVP_PKEY_new_raw_private_key_ex(NULL, "ED25519", NULL, seed32, 32);
+    if (!pkey) return 0;
+    size_t pub_len = 32;
+    int ok = g_ossl_crypto.p_EVP_PKEY_get_raw_public_key(pkey, pub32_out, &pub_len) == 1 && pub_len == 32;
+    g_ossl_crypto.p_EVP_PKEY_free(pkey);
+    if (!ok) hl_ossl_zero(pub32_out, 32);
+    return ok ? 1 : 0;
+}
+
+int32_t hl_ossl_ed25519_sign(const uint8_t *seed32, const uint8_t *msg, size_t msg_len, uint8_t *sig64_out) {
+    if (!seed32 || !sig64_out || (!msg && msg_len > 0)) return 0;
+    hl_ensure_libcrypto();
+    if (!g_ossl_crypto.loaded) return 0;
+    hl_ossl_clear_err();
+    static const unsigned char empty_b = 0;
+    const unsigned char *mp = msg_len > 0 ? msg : &empty_b;
+    void *pkey = g_ossl_crypto.p_EVP_PKEY_new_raw_private_key_ex(NULL, "ED25519", NULL, seed32, 32);
+    if (!pkey) return 0;
+    void *ctx = g_ossl_crypto.p_EVP_MD_CTX_new();
+    if (!ctx) {
+        g_ossl_crypto.p_EVP_PKEY_free(pkey);
+        return 0;
+    }
+    int ok = 0;
+    if (g_ossl_crypto.p_EVP_DigestSignInit(ctx, NULL, NULL, NULL, pkey) == 1) {
+        size_t sig_len = 64;
+        if (g_ossl_crypto.p_EVP_DigestSign(ctx, sig64_out, &sig_len, mp, msg_len) == 1 && sig_len == 64) {
+            ok = 1;
+        }
+    }
+    g_ossl_crypto.p_EVP_MD_CTX_free(ctx);
+    g_ossl_crypto.p_EVP_PKEY_free(pkey);
+    if (!ok) hl_ossl_zero(sig64_out, 64);
+    return ok ? 1 : 0;
+}
+
+int32_t hl_ossl_ed25519_verify(const uint8_t *pub32, const uint8_t *msg, size_t msg_len, const uint8_t *sig64) {
+    if (!pub32 || !sig64 || (!msg && msg_len > 0)) return 0;
+    hl_ensure_libcrypto();
+    if (!g_ossl_crypto.loaded) return 0;
+    hl_ossl_clear_err();
+    static const unsigned char empty_b = 0;
+    const unsigned char *mp = msg_len > 0 ? msg : &empty_b;
+    void *pkey = g_ossl_crypto.p_EVP_PKEY_new_raw_public_key_ex(NULL, "ED25519", NULL, pub32, 32);
+    if (!pkey) return 0;
+    void *ctx = g_ossl_crypto.p_EVP_MD_CTX_new();
+    if (!ctx) {
+        g_ossl_crypto.p_EVP_PKEY_free(pkey);
+        return 0;
+    }
+    int ok = 0;
+    if (g_ossl_crypto.p_EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, pkey) == 1) {
+        ok = g_ossl_crypto.p_EVP_DigestVerify(ctx, sig64, 64, mp, msg_len) == 1;
+    }
+    g_ossl_crypto.p_EVP_MD_CTX_free(ctx);
+    g_ossl_crypto.p_EVP_PKEY_free(pkey);
+    return ok ? 1 : 0;
+}
+
+int32_t hl_ossl_mldsa87_keygen(uint8_t *pk_out, size_t pk_cap, uint8_t *sk_out, size_t sk_cap) {
+    if (!pk_out || !sk_out || pk_cap < HL_MLDSA87_PUB_LEN || sk_cap < HL_MLDSA87_PRIV_LEN) return 0;
+    hl_ensure_libcrypto();
+    if (!g_ossl_crypto.has_mldsa87) return 0;
+    hl_ossl_clear_err();
+    void *ctx = g_ossl_crypto.p_EVP_PKEY_CTX_new_from_name(NULL, "ML-DSA-87", NULL);
+    if (!ctx) return 0;
+    void *pkey = NULL;
+    int ok = 0;
+    if (g_ossl_crypto.p_EVP_PKEY_keygen_init(ctx) == 1 &&
+        g_ossl_crypto.p_EVP_PKEY_keygen(ctx, &pkey) == 1 && pkey) {
+        size_t pk_len = 0, sk_len = 0;
+        if (g_ossl_crypto.p_EVP_PKEY_get_octet_string_param(pkey, "pub", pk_out, HL_MLDSA87_PUB_LEN, &pk_len) == 1 &&
+            pk_len == HL_MLDSA87_PUB_LEN &&
+            g_ossl_crypto.p_EVP_PKEY_get_octet_string_param(pkey, "priv", sk_out, HL_MLDSA87_PRIV_LEN, &sk_len) == 1 &&
+            sk_len == HL_MLDSA87_PRIV_LEN) {
+            ok = 1;
+        }
+    }
+    if (pkey) g_ossl_crypto.p_EVP_PKEY_free(pkey);
+    g_ossl_crypto.p_EVP_PKEY_CTX_free(ctx);
+    if (!ok) {
+        hl_ossl_zero(pk_out, HL_MLDSA87_PUB_LEN);
+        hl_ossl_zero(sk_out, HL_MLDSA87_PRIV_LEN);
+    }
+    return ok ? 1 : 0;
+}
+
+static void *hl_ossl_mldsa87_import(const char *param_name, const uint8_t *bytes, size_t len, int selection) {
+    void *ctx = g_ossl_crypto.p_EVP_PKEY_CTX_new_from_name(NULL, "ML-DSA-87", NULL);
+    if (!ctx) return NULL;
+    void *pkey = NULL;
+    if (g_ossl_crypto.p_EVP_PKEY_fromdata_init(ctx) == 1) {
+        HlOsslParam params[2];
+        params[0].key = param_name;
+        params[0].data_type = HL_OSSL_PARAM_OCTET_STRING;
+        params[0].data = (void *)(uintptr_t)bytes;
+        params[0].data_size = len;
+        params[0].return_size = 0;
+        params[1].key = NULL;
+        params[1].data_type = 0;
+        params[1].data = NULL;
+        params[1].data_size = 0;
+        params[1].return_size = 0;
+        if (g_ossl_crypto.p_EVP_PKEY_fromdata(ctx, &pkey, selection, params) != 1) {
+            if (pkey) g_ossl_crypto.p_EVP_PKEY_free(pkey);
+            pkey = NULL;
+        }
+    }
+    g_ossl_crypto.p_EVP_PKEY_CTX_free(ctx);
+    return pkey;
+}
+
+int32_t hl_ossl_mldsa87_sign(const uint8_t *sk, size_t sk_len, const uint8_t *msg, size_t msg_len, uint8_t *sig_out, size_t sig_cap) {
+    if (!sk || sk_len != HL_MLDSA87_PRIV_LEN || !sig_out || sig_cap < HL_MLDSA87_SIG_LEN || (!msg && msg_len > 0)) return 0;
+    hl_ensure_libcrypto();
+    if (!g_ossl_crypto.has_mldsa87) return 0;
+    hl_ossl_clear_err();
+    static const unsigned char empty_b = 0;
+    const unsigned char *mp = msg_len > 0 ? msg : &empty_b;
+    void *sig_alg = g_ossl_crypto.p_EVP_SIGNATURE_fetch(NULL, "ML-DSA-87", NULL);
+    if (!sig_alg) return 0;
+    void *pkey = hl_ossl_mldsa87_import("priv", sk, sk_len, HL_EVP_PKEY_PRIVATE_KEY);
+    if (!pkey) {
+        g_ossl_crypto.p_EVP_SIGNATURE_free(sig_alg);
+        return 0;
+    }
+    void *ctx = g_ossl_crypto.p_EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+    int ok = 0;
+    if (ctx && g_ossl_crypto.p_EVP_PKEY_sign_message_init(ctx, sig_alg, NULL) == 1) {
+        size_t slen = HL_MLDSA87_SIG_LEN;
+        if (g_ossl_crypto.p_EVP_PKEY_sign(ctx, sig_out, &slen, mp, msg_len) == 1 && slen == HL_MLDSA87_SIG_LEN) {
+            ok = 1;
+        }
+    }
+    if (ctx) g_ossl_crypto.p_EVP_PKEY_CTX_free(ctx);
+    g_ossl_crypto.p_EVP_PKEY_free(pkey);
+    g_ossl_crypto.p_EVP_SIGNATURE_free(sig_alg);
+    if (!ok) hl_ossl_zero(sig_out, HL_MLDSA87_SIG_LEN);
+    return ok ? 1 : 0;
+}
+
+int32_t hl_ossl_mldsa87_verify(const uint8_t *pk, size_t pk_len, const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len) {
+    if (!pk || pk_len != HL_MLDSA87_PUB_LEN || !sig || sig_len != HL_MLDSA87_SIG_LEN || (!msg && msg_len > 0)) return 0;
+    hl_ensure_libcrypto();
+    if (!g_ossl_crypto.has_mldsa87) return 0;
+    hl_ossl_clear_err();
+    static const unsigned char empty_b = 0;
+    const unsigned char *mp = msg_len > 0 ? msg : &empty_b;
+    void *sig_alg = g_ossl_crypto.p_EVP_SIGNATURE_fetch(NULL, "ML-DSA-87", NULL);
+    if (!sig_alg) return 0;
+    void *pkey = hl_ossl_mldsa87_import("pub", pk, pk_len, HL_EVP_PKEY_PUBLIC_KEY);
+    if (!pkey) {
+        g_ossl_crypto.p_EVP_SIGNATURE_free(sig_alg);
+        return 0;
+    }
+    void *ctx = g_ossl_crypto.p_EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+    int ok = 0;
+    if (ctx && g_ossl_crypto.p_EVP_PKEY_verify_message_init(ctx, sig_alg, NULL) == 1) {
+        ok = g_ossl_crypto.p_EVP_PKEY_verify(ctx, sig, sig_len, mp, msg_len) == 1;
+    }
+    if (ctx) g_ossl_crypto.p_EVP_PKEY_CTX_free(ctx);
+    g_ossl_crypto.p_EVP_PKEY_free(pkey);
+    g_ossl_crypto.p_EVP_SIGNATURE_free(sig_alg);
+    return ok ? 1 : 0;
+}

@@ -3,7 +3,7 @@
 # Set LLVM_STATIC=1 (recommended on CI) to statically link LLVM into hlc.
 set -eu
 
-VERSION="${1:-0.5.5}"
+VERSION="${1:-0.5.6}"
 OUT_DIR="${2:-dist}"
 LLVM_STATIC="${LLVM_STATIC:-1}"
 HOST_ARCH="$(uname -m)"
@@ -186,6 +186,8 @@ fi
 "$TEST_ROOT/$PKG_NAME/bin/hlproj" check "$TEST_ROOT/smoke.hln" >/dev/null
 
 (cd "$OUT_DIR" && sha256 -r "${PKG_NAME}.tar.gz" > "SHA256SUMS-freebsd-${ARCH}.txt")
+(cd "$OUT_DIR" && sha384 -r "${PKG_NAME}.tar.gz" > "SHA384SUMS-freebsd-${ARCH}.txt")
+(cd "$OUT_DIR" && sha512 -r "${PKG_NAME}.tar.gz" > "SHA512SUMS-freebsd-${ARCH}.txt")
 echo "Packaged and verified: $TARBALL"
 ls -lh "$TARBALL"
 ldd "$TEST_ROOT/$PKG_NAME/bin/hlc"

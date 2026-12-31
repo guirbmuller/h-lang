@@ -1,11 +1,15 @@
 {
   "name": "h-language",
   "displayName": "H Programming Language",
-  "description": "Syntax highlighting, language configuration, and projectional editing tasks (hlproj / hl-lsp) for H (.hln)",
-  "version": "0.1.0",
+  "description": "Syntax highlighting, language configuration, built-in hl-lsp client (diagnostics, hover, go-to-def, completion, formatting), and projectional editing for H (.hln)",
+  "version": "0.2.0",
   "engines": {
     "vscode": "^1.80.0"
   },
+  "activationEvents": [
+    "onLanguage:h"
+  ],
+  "main": "./extension.js",
   "categories": [
     "Programming Languages"
   ],
@@ -49,6 +53,11 @@
       {
         "command": "h.projectionalUnwrap",
         "title": "Unwrap Block",
+        "category": "H"
+      },
+      {
+        "command": "h.restartLanguageServer",
+        "title": "Restart Language Server",
         "category": "H"
       }
     ],

@@ -1,3 +1,13 @@
+h-lang (0.5.6-1~ppa1~noble1) noble; urgency=medium
+
+  * H 0.5.6: clean-room CNSA 2.0 / PQC crypto suite and TLS 1.3 profiles
+    (not FIPS-validated or independently audited), ML-DSA-87 proof certs,
+    LLVM branching and small --no-gc Heap.alloc lowering, TTY progress bar,
+    parser nesting limits, StaticArray 1 GiB size guard, const div-zero checks,
+    and Windows per-user WiX MSI packaging workflow.
+
+ -- @MAINTAINER@  Thu, 31 Dec 2026 03:30:00 -0600
+
 h-lang (0.5.5-1~ppa1~noble1) noble; urgency=medium
 
   * H 0.5.5: compiler-integrated .hpp/.h and .v imports in hlc and hl-lsp,

@@ -1,0 +1,32 @@
+name: CI (FreeBSD x86_64)
+
+on:
+  schedule:
+    - cron: "29 7 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-freebsd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  freebsd-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bootstrap and run H test suite on FreeBSD 14.2
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: "14.2"
+          mem: 6G
+          cpu: 4
+          prepare: |
+            pkg install -y llvm20 gmake python3 zstd
+          run: |
+            set -eu
+            gmake bootstrap
+            ./build/bin/hlc test tests/ --runtime build/lib/libhl_runtime_h.o
+            ./build/bin/hlc test apps/hlcheck/ --runtime build/lib/libhl_runtime_h.o
+            ./build/bin/hlc test apps/hlrun/ --runtime build/lib/libhl_runtime_h.o
+            ./build/bin/hlc run examples/hello.hln

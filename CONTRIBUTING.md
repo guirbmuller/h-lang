@@ -6,7 +6,7 @@ The language is **H**. This repository is `h-lang`.
 
 ## Build
 
-H is developed on Linux x86_64. You need GCC or Clang, and optionally LLVM 19 or newer. Boehm GC is not required.
+H is developed on Linux x86_64. You need GCC or Clang, and optionally LLVM 15 or newer. Boehm GC is not required.
 
 ```bash
 make bootstrap
@@ -21,7 +21,7 @@ All contributions to **H** (`hlangdev/h-lang`) are submitted under the [Apache L
 
 ## Pull requests
 
-Say what changed and which of those commands you ran. Keep the change to the files that task needs. Do not add personal names, home paths, email addresses, or machine names.
+Say what changed and which of those commands you ran. Keep the change to the files that task needs. Do not add personal names, home paths, or machine names. Email addresses are okay if you are comfortable with having them in the repo forever (otherwise use a noreply address).
 
 Commit messages should say why the change was made, in a sentence or two.
 

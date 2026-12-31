@@ -14,6 +14,7 @@
 <p>
   <a href="https://github.com/hlangdev/h-lang/actions/workflows/ci.yml"><img src="https://github.com/hlangdev/h-lang/actions/workflows/ci.yml/badge.svg" alt="CI" height="18" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache-2.0" height="18" /></a>
+  <img alt="Views" src="https://raw.githubusercontent.com/hlangdev/.github/main/badges/views-h-lang.svg" height="18" />
   <img alt="OS: Windows" src="assets/badges/os-windows.svg" height="18" />
   <img alt="OS: macOS" src="assets/badges/os-macos.svg" height="18" />
   <img alt="OS: Linux" src="assets/badges/os-linux.svg" height="18" />
@@ -25,10 +26,9 @@
 `h-lang` is the repository for the **H** programming language (`.hln`).
 
 > [!WARNING]
-> **H** is pre-1.0. It is in a relatively stable spot and used in my own projects, and its syntax, grammar, and features are frozen against breaking changes that would force rewrites of existing code.
+> **H** is pre-1.0, early software and has **not** been thoroughly security-tested or independently audited. Its syntax, grammar, and features are frozen, but do not treat the compiler, runtime, or built-in cryptographic modules as hardened for security-critical production workloads yet. See [SECURITY.md](SECURITY.md) for current scope and limitations.
 
 ## Key Features of H
-- **H is relatively stable now**
 - **Readable syntax:** `def ... end` blocks, `for ... in` loops, string interpolation, and method chaining
 - **Static typing & nil safety:** Non-nullable types by default, verified at compile time with `?`
 - **Native compilation:** Compiles ahead of time via LLVM or C (`--backend c`) to executables, `--shared`, and `--static-lib` for Linux, Windows, macOS, and FreeBSD, plus freestanding WebAssembly (`wasm32-unknown-unknown`) via LLVM and `wasm-ld`
@@ -107,7 +107,7 @@ Release archives and checksums are published on [GitHub Releases](https://github
 
 ### Building from source
 
-Requires a C11 compiler (GCC or Clang) and optionally LLVM 14 or newer (`NO_LLVM=1 ./scripts/bootstrap.sh` builds without LLVM using the C backend). See [Getting Started](wiki/Getting-Started.md) for platform prerequisites.
+Requires a C11 compiler (GCC or Clang) and optionally LLVM 15 or newer (`NO_LLVM=1 ./scripts/bootstrap.sh` builds without LLVM using the C backend). See [Getting Started](wiki/Getting-Started.md) for platform prerequisites.
 
 ```bash
 git clone https://github.com/hlangdev/h-lang.git

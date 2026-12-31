@@ -1,0 +1,39 @@
+# Tests Levenshtein diagnostic suggestions and hl-lsp formatting support.
+
+import "std/test" as t
+import "std/json" as json
+import "../compiler/diag" as diag
+import "../tools/hlfmt_core" as fmt_core
+import "../tools/hl_lsp" as lsp
+
+def test_diag_edit_distance_and_suggestions() -> Void
+  t.assert_eq_i64(diag.diag_edit_distance("counter", "counter"), 0, "exact distance 0")
+  t.assert_eq_i64(diag.diag_edit_distance("countr", "counter"), 1, "one missing char")
+  t.assert_eq_i64(diag.diag_edit_distance("cotner", "counter"), 2, "two edits")
+
+  cands = ["counter", "total", "index", "greeting"]
+  t.assert_eq_str(diag.diag_best_suggestion("countr", cands), "counter", "suggests counter for countr")
+  t.assert_eq_str(diag.diag_best_suggestion("totl", cands), "total", "suggests total for totl")
+  t.assert_eq_str(diag.diag_best_suggestion("counter", cands), "", "does not suggest exact match")
+  t.assert_eq_str(diag.diag_best_suggestion("zzzzzzzz", cands), "", "returns empty when no close candidate")
+  t.assert_eq_str(diag.diag_best_suggestion("x", cands), "", "ignores single-char names")
+end
+
+def test_hlfmt_core_and_lsp_formatting() -> Void
+  messy = "def main() -> I32\nputs(\"hi\")\n0\nend\n"
+  expected = "def main() -> I32\n  puts(\"hi\")\n  0\nend\n"
+  t.assert_eq_str(fmt_core.format_source(messy), expected, "hlfmt_core formats indentation")
+  t.assert_eq_str(fmt_core.format_source(expected), expected, "hlfmt_core is idempotent")
+
+  edits_messy = lsp.handle_formatting(messy)
+  arr_m = json.as_arr(edits_messy)
+  t.assert(arr_m != nil and arr_m.len == 1, "handle_formatting returns 1 edit for messy text")
+  if arr_m != nil and arr_m.len == 1
+    new_txt = json.obj_get_str(arr_m[0], "newText") ?? ""
+    t.assert_eq_str(new_txt, expected, "handle_formatting newText matches hlfmt_core")
+  end
+
+  edits_clean = lsp.handle_formatting(expected)
+  arr_c = json.as_arr(edits_clean)
+  t.assert(arr_c != nil and arr_c.len == 0, "handle_formatting returns 0 edits for already formatted text")
+end

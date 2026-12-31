@@ -13,7 +13,7 @@ import typecheck
 import c_emit
 @[cfg(not(no_llvm))]
 import codegen
-import ed25519
+import cert_crypto
 import mcp_json
 import cert
 import mcp_extra
@@ -320,7 +320,7 @@ def mcp_resolve_key_arg(raw_key: String, mcp_root: String) -> String?
   if raw_key.len == 0
     return ""
   end
-  direct = ed25519.ed_hex_decode(raw_key)
+  direct = cert_crypto.hex_decode(raw_key)
   if direct != nil
     if direct.len == 32
       return raw_key

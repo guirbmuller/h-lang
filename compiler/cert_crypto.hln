@@ -1,0 +1,209 @@
+# Hex encoding and dynamic OpenSSL 3+ libcrypto bindings for hlc proof
+# certificates. Contains zero hand-rolled cryptographic primitives.
+
+extern "C" def c_ossl_available() -> I32 = "hl_ossl_available"
+extern "C" def c_ossl_has_mldsa87() -> I32 = "hl_ossl_has_mldsa87"
+extern "C" def c_ossl_rand_bytes(out: Ptr[U8], len: Usize) -> I32 = "hl_ossl_rand_bytes"
+extern "C" def c_ossl_ct_eq(a: Ptr[U8], b: Ptr[U8], len: Usize) -> I32 = "hl_ossl_ct_eq"
+extern "C" def c_ossl_ed25519_pub_from_seed(seed: Ptr[U8], pub_out: Ptr[U8]) -> I32 = "hl_ossl_ed25519_pub_from_seed"
+extern "C" def c_ossl_ed25519_sign(seed: Ptr[U8], msg: Ptr[U8], msg_len: Usize, sig_out: Ptr[U8]) -> I32 = "hl_ossl_ed25519_sign"
+extern "C" def c_ossl_ed25519_verify(pub_key: Ptr[U8], msg: Ptr[U8], msg_len: Usize, sig: Ptr[U8]) -> I32 = "hl_ossl_ed25519_verify"
+extern "C" def c_ossl_mldsa87_keygen(pk_out: Ptr[U8], pk_cap: Usize, sk_out: Ptr[U8], sk_cap: Usize) -> I32 = "hl_ossl_mldsa87_keygen"
+extern "C" def c_ossl_mldsa87_sign(sk: Ptr[U8], sk_len: Usize, msg: Ptr[U8], msg_len: Usize, sig_out: Ptr[U8], sig_cap: Usize) -> I32 = "hl_ossl_mldsa87_sign"
+extern "C" def c_ossl_mldsa87_verify(pk: Ptr[U8], pk_len: Usize, msg: Ptr[U8], msg_len: Usize, sig: Ptr[U8], sig_len: Usize) -> I32 = "hl_ossl_mldsa87_verify"
+
+class EdKeypair
+  seed: Array[U8]
+  public_key: Array[U8]
+
+  def initialize(@seed: Array[U8], @public_key: Array[U8])
+  end
+end
+
+class MlDsa87Keypair
+  public_key: Array[U8]
+  secret_key: Array[U8]
+
+  def initialize(@public_key: Array[U8], @secret_key: Array[U8])
+  end
+end
+
+def hex_encode(data: Slice[U8]) -> String
+  digits = "0123456789abcdef"
+  out = Array[U8].new()
+  i: Usize = 0
+  while i < data.len
+    b = data[i].to_usize
+    out.push(digits[(b >> 4) & 0x0f])
+    out.push(digits[b & 0x0f])
+    i += 1
+  end
+  out.as_slice.to_string
+end
+
+def hex_nibble(c: U8) -> I32
+  if c >= '0' and c <= '9'
+    return (c - '0').to_i32
+  end
+  if c >= 'a' and c <= 'f'
+    return (c - 'a').to_i32 + 10
+  end
+  if c >= 'A' and c <= 'F'
+    return (c - 'A').to_i32 + 10
+  end
+  -1
+end
+
+def hex_decode(s: String) -> Array[U8]?
+  a: Usize = 0
+  while a < s.len and (s[a] == ' ' or s[a] == '\t' or s[a] == '\n' or s[a] == '\r')
+    a += 1
+  end
+  b = s.len
+  while b > a and (s[b - 1] == ' ' or s[b - 1] == '\t' or s[b - 1] == '\n' or s[b - 1] == '\r')
+    b -= 1
+  end
+  n = b - a
+  if (n & 1) != 0
+    return nil
+  end
+  out = Array[U8].new()
+  i = a
+  while i < b
+    hi = hex_nibble(s[i])
+    lo = hex_nibble(s[i + 1])
+    if hi < 0 or lo < 0
+      return nil
+    end
+    out.push(((hi << 4) | lo).to_u8)
+    i += 2
+  end
+  out
+end
+
+def ct_eq(a: Slice[U8], b: Slice[U8]) -> Bool
+  if a.len != b.len
+    return false
+  end
+  if a.len == 0
+    return true
+  end
+  c_ossl_ct_eq(a.ptr, b.ptr, a.len) != 0
+end
+
+def ossl_available() -> Bool
+  c_ossl_available() != 0
+end
+
+def has_mldsa87() -> Bool
+  c_ossl_has_mldsa87() != 0
+end
+
+def ed25519_public_from_seed(seed: Slice[U8]) -> Array[U8]?
+  if seed.len != 32
+    return nil
+  end
+  pub = StaticArray[U8, 32].zero()
+  if c_ossl_ed25519_pub_from_seed(seed.ptr, pub.as_slice.ptr) != 1
+    return nil
+  end
+  out = Array[U8].new()
+  i: Usize = 0
+  while i < 32
+    out.push(pub[i])
+    i += 1
+  end
+  out
+end
+
+def ed25519_keygen_random() -> EdKeypair?
+  seed = StaticArray[U8, 32].zero()
+  if c_ossl_rand_bytes(seed.as_slice.ptr, 32) != 1
+    return nil
+  end
+  pub = ed25519_public_from_seed(seed.as_slice)
+  if pub == nil
+    return nil
+  end
+  seed_arr = Array[U8].new()
+  i: Usize = 0
+  while i < 32
+    seed_arr.push(seed[i])
+    (&seed.as_slice.ptr[i]).volatile_store(0)
+    i += 1
+  end
+  EdKeypair.new(seed_arr, pub)
+end
+
+def ed25519_sign_msg(seed: Slice[U8], msg: Slice[U8]) -> Array[U8]?
+  if seed.len != 32
+    return nil
+  end
+  sig = StaticArray[U8, 64].zero()
+  if c_ossl_ed25519_sign(seed.ptr, msg.ptr, msg.len, sig.as_slice.ptr) != 1
+    return nil
+  end
+  out = Array[U8].new()
+  i: Usize = 0
+  while i < 64
+    out.push(sig[i])
+    i += 1
+  end
+  out
+end
+
+def ed25519_verify_msg(pubkey: Slice[U8], msg: Slice[U8], sig: Slice[U8]) -> Bool
+  if pubkey.len != 32 or sig.len != 64
+    return false
+  end
+  c_ossl_ed25519_verify(pubkey.ptr, msg.ptr, msg.len, sig.ptr) == 1
+end
+
+def mldsa87_keygen_random() -> MlDsa87Keypair?
+  pk = Heap.alloc_slice[U8](2592)
+  sk = Heap.alloc_slice[U8](4896)
+  defer Heap.free_slice(pk)
+  defer Heap.free_slice(sk)
+  if c_ossl_mldsa87_keygen(pk.ptr, pk.len, sk.ptr, sk.len) != 1
+    return nil
+  end
+  pk_arr = Array[U8].new()
+  sk_arr = Array[U8].new()
+  i: Usize = 0
+  while i < 2592
+    pk_arr.push(pk[i])
+    i += 1
+  end
+  i = 0
+  while i < 4896
+    sk_arr.push(sk[i])
+    (&sk.ptr[i]).volatile_store(0)
+    i += 1
+  end
+  MlDsa87Keypair.new(pk_arr, sk_arr)
+end
+
+def mldsa87_sign_msg(sk: Slice[U8], msg: Slice[U8]) -> Array[U8]?
+  if sk.len != 4896
+    return nil
+  end
+  sig = Heap.alloc_slice[U8](4627)
+  defer Heap.free_slice(sig)
+  if c_ossl_mldsa87_sign(sk.ptr, sk.len, msg.ptr, msg.len, sig.ptr, sig.len) != 1
+    return nil
+  end
+  out = Array[U8].new()
+  i: Usize = 0
+  while i < 4627
+    out.push(sig[i])
+    i += 1
+  end
+  out
+end
+
+def mldsa87_verify_msg(pk: Slice[U8], msg: Slice[U8], sig: Slice[U8]) -> Bool
+  if pk.len != 2592 or sig.len != 4627
+    return false
+  end
+  c_ossl_mldsa87_verify(pk.ptr, pk.len, msg.ptr, msg.len, sig.ptr, sig.len) == 1
+end

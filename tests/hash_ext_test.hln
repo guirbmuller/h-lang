@@ -1,0 +1,97 @@
+# Tests for pure-H integrity hash modules (FIPS 180-4 SHA-384/SHA-512, FIPS 202 SHA-3/SHAKE).
+
+import "std/test" as t
+import "std/hex" as hex
+import "std/hash/sha512" as sha512
+import "std/hash/sha384" as sha384
+import "std/hash/sha3" as sha3
+
+def test_sha384_sha512_vectors() -> Void
+  t.assert_eq_str(
+    sha384.sum_str_hex(""),
+    "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b",
+    "sha384 empty"
+  )
+  t.assert_eq_str(
+    sha384.sum_str_hex("abc"),
+    "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
+    "sha384 abc"
+  )
+  t.assert_eq_str(
+    sha512.sum_str_hex(""),
+    "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
+    "sha512 empty"
+  )
+  t.assert_eq_str(
+    sha512.sum_str_hex("abc"),
+    "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+    "sha512 abc"
+  )
+
+  # Streaming update check
+  st = sha384.Sha384.new()
+  st.update_str("a")
+  st.update_str("b")
+  st.update_str("c")
+  t.assert_eq_str(
+    st.finish_hex(),
+    "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
+    "sha384 streaming"
+  )
+
+  # HMAC-SHA-384 and HMAC-SHA-512
+  k = "key"
+  m = "The quick brown fox jumps over the lazy dog"
+  h384 = sha384.hmac(k.slice(0, k.len), m.slice(0, m.len))
+  t.assert_eq_str(
+    hex.encode(h384.as_slice),
+    "d7f4727e2c0b39ae0f1e40cc96f60242d5b7801841cea6fc592c5d3e1ae50700582a96cf35e1e554995fe4e03381c237",
+    "hmac_sha384"
+  )
+  h512 = sha512.hmac_sha512(k.slice(0, k.len), m.slice(0, m.len))
+  t.assert_eq_str(
+    hex.encode(h512.as_slice),
+    "b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a",
+    "hmac_sha512"
+  )
+end
+
+def test_sha3_shake_vectors() -> Void
+  empty_s = ""
+  abc_s = "abc"
+  d256_e = sha3.sha3_256(empty_s.slice(0, 0))
+  t.assert_eq_str(hex.encode(d256_e.as_slice), "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a", "sha3_256 empty")
+  d256_a = sha3.sha3_256(abc_s.slice(0, 3))
+  t.assert_eq_str(hex.encode(d256_a.as_slice), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532", "sha3_256 abc")
+
+  d384_a = sha3.sha3_384(abc_s.slice(0, 3))
+  t.assert_eq_str(
+    hex.encode(d384_a.as_slice),
+    "ec01498288516fc926459f58e2c6ad8df9b473cb0fc08c2596da7cf0e49be4b298d88cea927ac7f539f1edf228376d25",
+    "sha3_384 abc"
+  )
+
+  d512_a = sha3.sha3_512(abc_s.slice(0, 3))
+  t.assert_eq_str(
+    hex.encode(d512_a.as_slice),
+    "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0",
+    "sha3_512 abc"
+  )
+
+  s128 = StaticArray[U8, 32].zero()
+  sha3.shake128(abc_s.slice(0, 3), s128.as_slice)
+  t.assert_eq_str(hex.encode(s128.as_slice), "5881092dd818bf5cf8a3ddb793fbcba74097d5c526a6d35f97b83351940f2cc8", "shake128 abc")
+
+  xof = sha3.shake256_new()
+  xof.absorb(abc_s.slice(0, 1))
+  xof.absorb(abc_s.slice(1, 3))
+  xof.finalize(0x1f)
+  s256 = StaticArray[U8, 64].zero()
+  xof.squeeze(s256.as_slice.slice(0, 17))
+  xof.squeeze(s256.as_slice.slice(17, 64))
+  t.assert_eq_str(
+    hex.encode(s256.as_slice),
+    "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739d5a15bef186a5386c75744c0527e1faa9f8726e462a12a4feb06bd8801e751e4",
+    "shake256 streaming abc"
+  )
+end

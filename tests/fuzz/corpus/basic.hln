@@ -1,0 +1,20 @@
+struct Point
+  x: I64
+  y: I64
+
+  @[nogc]
+  def sum() -> I64
+    @x + @y
+  end
+end
+
+def greet(name: String?) -> String
+  label = name ?? "world"
+  "hi #{label}"
+end
+
+def main() -> I32
+  p = Point.new(2, 3)
+  puts("#{greet("H")}: #{p.sum()}")
+  0
+end

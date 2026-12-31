@@ -16,6 +16,7 @@ import "../compiler/typecheck" as typecheck
 import "../compiler/manifest" as manifest
 import "../compiler/interop_cpp" as interop_cpp
 import "../compiler/interop_v" as interop_v
+import "hlfmt_core" as fmt_core
 import "hlproj_core" as proj
 
 extern "C" def c_std_handle(which: I32) -> I64 = "hl_file_std_handle"
@@ -4020,6 +4021,39 @@ def handle_projectional_edit(uri: String, text: String, op: String, node_id: I32
     ])
 end
 
+def handle_formatting(text: String) -> JsonValue
+  formatted = fmt_core.format_source(text)
+  if formatted == text
+    return json.j_arr(Array[JsonValue].new())
+  end
+  end_line: I64 = 0
+  last_line_start: Usize = 0
+  i: Usize = 0
+  while i < text.len
+    if text[i] == '\n'
+      end_line += 1
+      last_line_start = i + 1
+    end
+    i += 1
+  end
+  end_col = (text.len - last_line_start).to_i64
+  edit_rng = json.j_obj([
+      JsonField.new("start", json.j_obj([
+            JsonField.new("line", json.j_int(0)),
+            JsonField.new("character", json.j_int(0))
+          ])),
+      JsonField.new("end", json.j_obj([
+            JsonField.new("line", json.j_int(end_line)),
+            JsonField.new("character", json.j_int(end_col))
+          ]))
+    ])
+  te = json.j_obj([
+      JsonField.new("range", edit_rng),
+      JsonField.new("newText", json.j_str(formatted))
+    ])
+  json.j_arr([te])
+end
+
 def main() -> I32
   sin = LspStdinBuf.new()
   docs = StrMap.new()
@@ -4073,6 +4107,7 @@ def main() -> I32
               JsonField.new("completionProvider", json.j_obj([
                     JsonField.new("triggerCharacters", json.j_arr([json.j_str(".")]))
                   ])),
+              JsonField.new("documentFormattingProvider", json.j_bool(true)),
               JsonField.new("selectionRangeProvider", json.j_bool(true)),
               JsonField.new("codeActionProvider", json.j_bool(true)),
               JsonField.new("executeCommandProvider", json.j_obj([
@@ -4202,6 +4237,21 @@ def main() -> I32
               end
               txt = docs.get(uri) ?? ""
               send_response(id_opt, handle_completion(uri, txt, line0, col0, doc_paths))
+            else
+              send_error_response(id_opt, -32602, "missing textDocument param")
+            end
+          else
+            send_error_response(id_opt, -32602, "missing params")
+          end
+        end
+      elsif method == "textDocument/formatting"
+        if id_opt != nil
+          if params_opt != nil
+            td = json.obj_get(params_opt, "textDocument")
+            if td != nil
+              uri = json.obj_get_str(td, "uri") ?? ""
+              txt = resolve_doc_text(docs, uri)
+              send_response(id_opt, handle_formatting(txt))
             else
               send_error_response(id_opt, -32602, "missing textDocument param")
             end

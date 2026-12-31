@@ -6,7 +6,7 @@ Editor integrations for the H programming language. For live diagnostics, go-to-
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Vim** | [`vim/`](vim/) | Native `syntax/h.vim` | `indent/h.vim` + `matchit` | `vim-lsp` / `yegappan/lsp` / `coc.nvim` | `:HFormat` |
 | **Neovim** | [`neovim/`](neovim/) | Pair with `vim/` or `tree-sitter-h/` | Pair with `vim/` or `tree-sitter-h/` | Native `h.lua` (`vim.lsp.config` / `vim.lsp.start`) | `:HFormat` |
-| **VS Code** | [`vscode/`](vscode/) | TextMate `h.tmLanguage.json` | Block folding & bracket pairs | Via generic LSP extension | CLI `hlfmt` |
+| **VS Code** | [`vscode/`](vscode/) | TextMate `h.tmLanguage.json` | Block folding & bracket pairs | Built-in `hl-lsp` stdio client | Format (`hlfmt` via LSP) |
 | **Helix** | [`helix/`](helix/) | Tree-sitter `queries/h/` | Tree-sitter `indents.scm` & `folds.scm` | Built-in `languages.toml` | CLI `hlfmt` |
 | **Zed** | [`zed/`](zed/) | Tree-sitter Dev Extension | Tree-sitter `indents.scm`, `brackets.scm`, `outline.scm` | Not bundled (no WASM wrapper) | CLI `hlfmt` |
 | **Emacs** | [`emacs/`](emacs/) | `h-mode.el` font-lock | `h-indent-line` + Imenu + `hlc` compile regex | Automatic `eglot` hook | `M-x h-format-buffer` |

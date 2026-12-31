@@ -13,10 +13,15 @@ third-party software:
      under the University of Illinois/NCSA Open Source License), reproduced
      in full below.
 
-Note: Optional runtime integrations (such as POSIX OpenSSL `libssl`/`libcrypto`
-for `std/tls`, and OS system libraries) are
-loaded dynamically from the host system at runtime and are not bundled in H
-release archives.
+Note: Optional runtime integrations (such as system OpenSSL `libssl`/`libcrypto`
+for `std/tls`, proof certificates, and `scripts/release_sign.hln`, and OS system
+libraries) are loaded dynamically from the host system at runtime and are not
+bundled in H release archives.
+
+Note: Pure-H integrity hash modules under `std/hash/` are original
+implementations written from public specifications (IEEE 802.3, RFC 1950,
+FIPS 180-4, and FIPS 202). They contain no vendored or copied third-party
+source code.
 
 2. Third-Party Platform Marks & Icons (`assets/badges/os-*.svg`)
    - Windows® is a registered trademark of Microsoft Corporation.

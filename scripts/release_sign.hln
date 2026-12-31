@@ -1,0 +1,282 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Release digest and detached signature utility backed by std/hash/{sha384,sha512}
+# and system OpenSSL 3.5+ libcrypto (ML-DSA-87) via runtime hl_ossl_* helpers.
+
+import "std/fs" as fs
+import "std/hex" as hex
+import "std/str" as str
+import "std/process" as proc
+import "std/hash/sha384" as sha384
+import "std/hash/sha512" as sha512
+
+extern "C" def c_ossl_has_mldsa87() -> I32 = "hl_ossl_has_mldsa87"
+extern "C" def c_ossl_mldsa87_keygen(pk_out: Ptr[U8], pk_cap: Usize, sk_out: Ptr[U8], sk_cap: Usize) -> I32 = "hl_ossl_mldsa87_keygen"
+extern "C" def c_ossl_mldsa87_sign(sk: Ptr[U8], sk_len: Usize, msg: Ptr[U8], msg_len: Usize, sig_out: Ptr[U8], sig_cap: Usize) -> I32 = "hl_ossl_mldsa87_sign"
+extern "C" def c_ossl_mldsa87_verify(pk: Ptr[U8], pk_len: Usize, msg: Ptr[U8], msg_len: Usize, sig: Ptr[U8], sig_len: Usize) -> I32 = "hl_ossl_mldsa87_verify"
+
+def usage() -> Void
+  puts("release_sign — SHA-384/SHA-512 + OpenSSL ML-DSA-87 Release Tool")
+  puts("Usage:")
+  puts("  release_sign keygen --alg ml-dsa-87 -o <prefix>")
+  puts("  release_sign digest <file> [file...]")
+  puts("  release_sign sign --key <keyfile> <file> [-o <file.sig>]")
+  puts("  release_sign verify --pubkey <pubfile> --sig <file.sig> <file>")
+end
+
+def starts_with(s: String, pfx: String) -> Bool
+  if s.len < pfx.len
+    return false
+  end
+  s.slice(0, pfx.len).to_string == pfx
+end
+
+def make_domain_msg(file_bytes: Slice[U8]) -> Array[U8]
+  # Domain-separated payload: "H-CNSA2-REL-V1\0" || SHA-384(file) || SHA-512(file)
+  h384 = sha384.digest(file_bytes)
+  h512 = sha512.digest(file_bytes)
+  out = Array[U8].new()
+  dom = "H-CNSA2-REL-V1"
+  i: Usize = 0
+  while i < dom.len
+    out.push(dom.cstr[i])
+    i += 1
+  end
+  out.push(0)
+  i = 0
+  while i < 48
+    out.push(h384[i])
+    i += 1
+  end
+  i = 0
+  while i < 64
+    out.push(h512[i])
+    i += 1
+  end
+  out
+end
+
+def cmd_keygen(alg: String, prefix: String) -> I32
+  if alg != "ml-dsa-87" and alg != "mldsa87"
+    proc.eputs("release_sign: unsupported algorithm '#{alg}' (expected ml-dsa-87 via OpenSSL 3.5+)")
+    return 1
+  end
+  if c_ossl_has_mldsa87() == 0
+    proc.eputs("release_sign: ML-DSA-87 requires system OpenSSL 3.5+ libcrypto")
+    return 1
+  end
+  pk = Heap.alloc_slice[U8](2592)
+  sk = Heap.alloc_slice[U8](4896)
+  defer Heap.free(pk.ptr)
+  defer Heap.free(sk.ptr)
+  if c_ossl_mldsa87_keygen(pk.ptr, pk.len, sk.ptr, sk.len) != 1
+    proc.eputs("release_sign: OpenSSL ML-DSA-87 keygen failed")
+    return 1
+  end
+  pk_hex = hex.encode(pk)
+  sk_hex = hex.encode(sk)
+  zi: Usize = 0
+  while zi < sk.len
+    (&sk.ptr[zi]).volatile_store(0)
+    zi += 1
+  end
+  if !fs.write_file("#{prefix}.key", "mldsa87:#{sk_hex}\n")
+    proc.eputs("release_sign: failed to write #{prefix}.key")
+    return 1
+  end
+  if !fs.write_file("#{prefix}.pub", "mldsa87:#{pk_hex}\n")
+    proc.eputs("release_sign: failed to write #{prefix}.pub")
+    return 1
+  end
+  puts("wrote #{prefix}.key and #{prefix}.pub (ML-DSA-87 via OpenSSL)")
+  0
+end
+
+def cmd_sign(key_path: String, target: String, out_sig: String) -> I32
+  if c_ossl_has_mldsa87() == 0
+    proc.eputs("release_sign: ML-DSA-87 requires system OpenSSL 3.5+ libcrypto")
+    return 1
+  end
+  k_opt = fs.read_file(key_path)
+  if k_opt == nil
+    proc.eputs("release_sign: cannot read key '#{key_path}'")
+    return 1
+  end
+  ktxt = str.trim(k_opt)
+  if !starts_with(ktxt, "mldsa87:")
+    proc.eputs("release_sign: unrecognized key format in '#{key_path}' (expected mldsa87:<9792-hex>)")
+    return 1
+  end
+  raw_res = fs.read_bytes(target)
+  raw = Array[U8].new()
+  match raw_res
+  when .ok(bs)
+    raw = bs
+  when .err(msg)
+    proc.eputs("release_sign: cannot read '#{target}': #{msg}")
+    return 1
+  end
+  msg = make_domain_msg(raw.as_slice)
+  sig_path = out_sig
+  sk_r = hex.decode(ktxt.slice(8, ktxt.len).to_string)
+  match sk_r
+  when .err(_)
+    proc.eputs("release_sign: invalid hex in mldsa87 key")
+    return 1
+  when .ok(sk)
+    if sk.len != 4896
+      proc.eputs("release_sign: expected 4896-byte raw ML-DSA-87 private key")
+      return 1
+    end
+    sig = Heap.alloc_slice[U8](4627)
+    defer Heap.free(sig.ptr)
+    if c_ossl_mldsa87_sign(sk.as_slice.ptr, sk.len, msg.as_slice.ptr, msg.len, sig.ptr, sig.len) != 1
+      proc.eputs("release_sign: OpenSSL ML-DSA-87 signing failed")
+      return 1
+    end
+    if sig_path.len == 0
+      sig_path = "#{target}.mldsa87.sig"
+    end
+    content = "mldsa87-sha384-v1:#{hex.encode(sig)}\n"
+    if !fs.write_file(sig_path, content)
+      proc.eputs("release_sign: failed to write '#{sig_path}'")
+      return 1
+    end
+    puts("signed #{target} -> #{sig_path} (ML-DSA-87 via OpenSSL)")
+    return 0
+  end
+end
+
+def cmd_verify(pub_path: String, sig_path: String, target: String) -> I32
+  if c_ossl_has_mldsa87() == 0
+    proc.eputs("release_sign: ML-DSA-87 requires system OpenSSL 3.5+ libcrypto")
+    return 126
+  end
+  p_opt = fs.read_file(pub_path)
+  s_opt = fs.read_file(sig_path)
+  if p_opt == nil or s_opt == nil
+    proc.eputs("release_sign: cannot read pubkey or signature file")
+    return 1
+  end
+  ptxt = str.trim(p_opt)
+  stxt = str.trim(s_opt)
+  raw_res = fs.read_bytes(target)
+  raw = Array[U8].new()
+  match raw_res
+  when .ok(bs)
+    raw = bs
+  when .err(msg)
+    proc.eputs("release_sign: cannot read '#{target}': #{msg}")
+    return 1
+  end
+  msg = make_domain_msg(raw.as_slice)
+  if starts_with(ptxt, "mldsa87:") and starts_with(stxt, "mldsa87-sha384-v1:")
+    pk_r = hex.decode(ptxt.slice(8, ptxt.len).to_string)
+    sg_r = hex.decode(stxt.slice(18, stxt.len).to_string)
+    match pk_r
+    when .ok(pk_bs)
+      match sg_r
+      when .ok(sg_bs)
+        if pk_bs.len == 2592 and sg_bs.len == 4627 and c_ossl_mldsa87_verify(pk_bs.as_slice.ptr, pk_bs.len, msg.as_slice.ptr, msg.len, sg_bs.as_slice.ptr, sg_bs.len) == 1
+          puts("VERIFIED OK (ML-DSA-87 + SHA-384/SHA-512 via OpenSSL): #{target}")
+          return 0
+        end
+      when .err(_)
+      end
+    when .err(_)
+    end
+    proc.eputs("release_sign: ML-DSA-87 signature verification FAILED for '#{target}'")
+    return 126
+  end
+  proc.eputs("release_sign: pubkey/signature algorithm mismatch or unsupported format")
+  126
+end
+
+def main() -> I32
+  argv = proc.args()
+  if argv.len < 2
+    usage()
+    return 1
+  end
+  cmd = argv[1]
+  if cmd == "keygen"
+    alg = "ml-dsa-87"
+    out_pfx = "cnsa2_release"
+    i: Usize = 2
+    while i < argv.len
+      if argv[i] == "--alg" and i + 1 < argv.len
+        alg = argv[i + 1]
+        i += 2
+      elsif argv[i] == "-o" and i + 1 < argv.len
+        out_pfx = argv[i + 1]
+        i += 2
+      else
+        i += 1
+      end
+    end
+    return cmd_keygen(alg, out_pfx)
+  elsif cmd == "digest"
+    i: Usize = 2
+    while i < argv.len
+      f = argv[i]
+      match fs.read_bytes(f)
+      when .ok(bs)
+        h384 = sha384.digest(bs.as_slice)
+        h512 = sha512.digest(bs.as_slice)
+        puts("SHA384 #{hex.encode(h384.as_slice)}  #{f}")
+        puts("SHA512 #{hex.encode(h512.as_slice)}  #{f}")
+      when .err(msg)
+        proc.eputs("release_sign: cannot read '#{f}': #{msg}")
+        return 1
+      end
+      i += 1
+    end
+    return 0
+  elsif cmd == "sign"
+    key_path = ""
+    out_sig = ""
+    target = ""
+    i: Usize = 2
+    while i < argv.len
+      if argv[i] == "--key" and i + 1 < argv.len
+        key_path = argv[i + 1]
+        i += 2
+      elsif argv[i] == "-o" and i + 1 < argv.len
+        out_sig = argv[i + 1]
+        i += 2
+      else
+        target = argv[i]
+        i += 1
+      end
+    end
+    if key_path.len == 0 or target.len == 0
+      usage()
+      return 1
+    end
+    return cmd_sign(key_path, target, out_sig)
+  elsif cmd == "verify"
+    pub_path = ""
+    sig_path = ""
+    target = ""
+    i: Usize = 2
+    while i < argv.len
+      if argv[i] == "--pubkey" and i + 1 < argv.len
+        pub_path = argv[i + 1]
+        i += 2
+      elsif argv[i] == "--sig" and i + 1 < argv.len
+        sig_path = argv[i + 1]
+        i += 2
+      else
+        target = argv[i]
+        i += 1
+      end
+    end
+    if pub_path.len == 0 or sig_path.len == 0 or target.len == 0
+      usage()
+      return 1
+    end
+    return cmd_verify(pub_path, sig_path, target)
+  end
+  usage()
+  1
+end

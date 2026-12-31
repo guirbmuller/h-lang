@@ -1,0 +1,50 @@
+name: Nightly Fuzz
+
+on:
+  schedule:
+    - cron: "43 4 * * *"
+  workflow_dispatch:
+    inputs:
+      max_time:
+        description: "libFuzzer max_total_time in seconds"
+        required: false
+        default: "180"
+
+concurrency:
+  group: fuzz-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  libfuzzer-compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang, libFuzzer runtime, and LLVM dev packages
+        run: |
+          sudo apt-get update
+          LLVM_PKG="llvm-dev"
+          for ver in 20 19 18 17 16 15; do
+            if apt-cache show "llvm-${ver}-dev" >/dev/null 2>&1; then
+              LLVM_PKG="llvm-${ver}-dev"
+              break
+            fi
+          done
+          sudo apt-get install -y gcc g++ clang "$LLVM_PKG"
+
+      - name: Bootstrap H compiler
+        run: make bootstrap
+
+      - name: Run bounded libFuzzer + ASan + UBSan pass on lexer/parser/typechecker
+        run: |
+          mkdir -p fuzz-artifacts
+          chmod +x scripts/fuzz-ci.sh
+          MAX_TIME="${{ inputs.max_time || '180' }}" ARTIFACT_DIR="fuzz-artifacts" ./scripts/fuzz-ci.sh
+
+      - name: Upload crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crash-artifacts
+          path: fuzz-artifacts/
+          if-no-files-found: ignore

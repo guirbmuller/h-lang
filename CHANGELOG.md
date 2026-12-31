@@ -2,7 +2,63 @@
 
 All notable changes to the H compiler (`hlc`), runtime, standard library, and developer tools are documented in this file and in [GitHub Releases](https://github.com/hlangdev/h-lang/releases).
 
-## [Unreleased]
+## [0.5.6] - 2026-12-31
+
+> **Security & Guidance Disclaimer:** This release keeps only pure-H integrity/checksum modules in `std/hash/` (`crc32`, `adler32`, legacy `sha1`, `sha256`, `sha384`, `sha512`, `sha3`) and delegates all asymmetric, certificate-signing, and TLS cryptography to the host system OpenSSL 3+ runtime (`libcrypto` / `libssl` on POSIX; `libcrypto-3-x64.dll` for certificates and Schannel for TLS on Windows). **H remains pre-1.0 software and has not been independently audited or FIPS 140-3 validated.** Do not rely on custom code for critical production secrets; for application cryptography use `hllibs/hl_openssl` (dynamic OpenSSL 3+ `libcrypto` `EVP_*` wrapper).
+
+### Changed
+- **Removed Custom Asymmetric/AEAD/ECC/PQC Crypto & Switched to OpenSSL 3+ `libcrypto` (`runtime/hl_tls.c`, `compiler/{cert_crypto,cert,mcp,main}.hln`, `scripts/{release_sign.hln,install.sh,test-all.sh}`, `tests/{cert_test,hash_ext_test}.hln`, `SECURITY.md`, `THIRD_PARTY_NOTICES.txt`, `wiki/`):**
+  - Deleted `std/crypto/` (`aes256_gcm.hln`, `ml_kem_1024.hln`, `ml_dsa_87.hln`, `lms.hln`, `p384.hln`), `compiler/ed25519.hln`, `tests/cnsa2_primitives_test.hln`, and `tests/pqc_openssl_interop.sh`, leaving only pure-H integrity/checksum modules under `std/hash/` (vectors preserved in `tests/hash_ext_test.hln`).
+  - Added dynamic OpenSSL 3+ `libcrypto` (`EVP_*`) helpers (`hl_ossl_available`, `hl_ossl_has_mldsa87`, `hl_ossl_rand_bytes`, `hl_ossl_ct_eq`, `hl_ossl_ed25519_*`, and OpenSSL 3.5+ `hl_ossl_mldsa87_*`) inside `runtime/hl_tls.c` (`dlopen` on POSIX, `LoadLibraryA` on Win32, zero `-lcrypto` link flag).
+  - Replaced `compiler/ed25519.hln` with pure-hex + `hl_ossl_*` wrapper `compiler/cert_crypto.hln`, updated `compiler/cert.hln`, `compiler/mcp.hln`, `compiler/main.hln`, and `scripts/release_sign.hln` (OpenSSL 3.5+ ML-DSA-87 + `std/hash/{sha384,sha512}`), removed `std/crypto` installation from `scripts/install.sh`, and regenerated `bootstrap/hlc_seed*.c.gz`.
+  - Verified `tests/cert_test.hln` (RFC 8032 Ed25519 vectors + ML-DSA-87 proof certs) and `scripts/release_sign.hln` live against OpenSSL 3.5.10.
+
+### Fixed
+- **Windows MSI Smoke Test (`.github/workflows/build-windows-msi.yml`):**
+  - Fixed PowerShell `"${zipName}:"` string interpolation and added `ilammy/msvc-dev-cmd@v1` (`arch: x64`) before the MSI smoke test so MSVC `link.exe` precedes Git Bash's GNU `link.exe`.
+- **Windows TLS Duplicate Definitions (`runtime/hl_tls.c`):**
+  - Removed stray duplicate OpenSSL `hl_tls_connect` / `hl_tls_info` definitions inside the `#ifdef _WIN32` block that broke MSVC builds.
+- **Parser Nesting Limits, `StaticArray` Size Guard & Constant Div/Mod-by-Zero Checks (`compiler/{parser,typecheck}.hln`, `tests/parser_limits_and_const_checks_test.hln`, `bootstrap/hlc_seed*.c.gz`):**
+  - Added a `512`-level recursion-depth guard (`max_parse_depth`) across `parse_type`, `parse_stmt`, `parse_expr`, and `parse_unary` so deeply nested input emits a parse error instead of crashing with a stack overflow (`SIGSEGV`).
+  - Added a `1 GiB` maximum-size and overflow check for `StaticArray[T, N]` in `compiler/typecheck.hln` (rejecting inputs like `StaticArray[I32, 999999999999]` without risking recursive struct cycles).
+  - Added short-circuit-aware compile-time checks rejecting division or modulo by zero in top-level `const` initializers while preserving `false and (1 / 0 == 0)` and `true or (1 % 0 == 0)`.
+
+### Added
+- **Typo Suggestions in Diagnostics (`compiler/{diag,typecheck}.hln`, `tests/diag_suggest_and_lsp_fmt_test.hln`, `bootstrap/hlc_seed*.c.gz`):**
+  - Added Levenshtein `diag_edit_distance` and `diag_best_suggestion` helpers in `compiler/diag.hln` and wired `= help: did you mean '...'?` suggestions for undefined variables, functions, `&` function references, and module members in `compiler/typecheck.hln` (preserving existing keyword hints).
+- **`hl-lsp` Document Formatting & Zero-Dependency VS Code Client (`tools/{hlfmt_core,hlfmt,hl_lsp}.hln`, `editors/vscode/{extension.js,package.json,README.md}`, `editors/README.md`):**
+  - Factored the pure formatter engine into `tools/hlfmt_core.hln` (keeping `hlfmt.format_source` and `hlfmt.has_trailing_backslash` re-exported in `tools/hlfmt.hln`) and added `documentFormattingProvider` / `textDocument/formatting` to `hl-lsp`.
+  - Added a zero-dependency Node.js stdio `hl-lsp` client in `editors/vscode/extension.js` wired into `package.json` (`diagnostics`, `hover`, `definition`, `completion`, `documentSymbol`, `formatting`, `selectionRange`, `codeAction`, and `h.projectional*` commands — no `npm install` required).
+- **Nightly Fuzzing & Weekly FreeBSD CI (`.github/workflows/{fuzz-nightly,ci-freebsd}.yml`, `scripts/fuzz-ci.sh`, `tests/fuzz/`):**
+  - Added a self-contained single-module front-end `libFuzzer` + `ASan` + `UBSan` harness (`tests/fuzz/{hlc_fuzz.hln,driver.c,corpus/basic.hln}` + `scripts/fuzz-ci.sh` copying seeds into a temp directory so the working tree stays clean) run nightly by `.github/workflows/fuzz-nightly.yml`.
+  - Added a scheduled weekly FreeBSD 14.2 VM workflow (`.github/workflows/ci-freebsd.yml`) running `gmake bootstrap`, `hlc test`, and `examples/hello.hln`.
+- **TTY-Aware Compilation Progress Bar (`runtime/hl_runtime.h`, `runtime/hl_os.c`, `runtime/hl_os_win32.c`, `compiler/{os,codegen,main}.hln`, `bootstrap/hlc_seed*.c.gz`):**
+  - Added `hl_os_is_tty` in the POSIX and Win32 OS shims and a single-line ASCII progress bar on `stderr` across `parse`, `check`, `codegen`, `verify`, `opt`, `emit obj`, `emit c`/`cc`, `cached`, `interop`, `archive`, and `link` stages for builds and `hlc test` (rate-limited, cleared cleanly before diagnostics or program execution, and automatically disabled on non-TTY stderr, `CI`, or `TERM=dumb`; override with `HL_NO_PROGRESS=1` or `HL_PROGRESS=1`).
+- **Post-Quantum Cryptography & CNSA 2.0 Compliance Suite (`std/hash/{sha384,sha512,sha3}.hln`, `std/crypto/{aes256_gcm,ml_kem_1024,ml_dsa_87,lms,p384}.hln`, `runtime/hl_tls.c`, `std/tls.hln`, `compiler/{cert,main}.hln`, `scripts/{release_sign.hln,sign-release.sh,package-*.sh,install.sh}`, `tests/{cnsa2_primitives_test,cert_test}.hln`):**
+  - *Guidance Note:* Implemented in response to the December 2026 NSA/CISA/ODNI/ONCD/NIST post-quantum cryptography joint statement and NSA CNSA 2.0 transition guidance.
+  - Added clean-room pure-H `@[nogc]` CNSA 2.0 cryptographic primitives (cross-verified byte-for-byte against OpenSSL 3.5.10 and NIST test vectors):
+    - `std/hash/sha384` and `std/hash/sha512` (FIPS 180-4 SHA-384, SHA-512, HMAC-SHA-384, HMAC-SHA-512) and `std/hash/sha3` (FIPS 202 Keccak-f[1600], SHA3-256/384/512, streaming SHAKE128/SHAKE256).
+    - `std/crypto/aes256_gcm` (FIPS 197 AES-256 + NIST SP 800-38D GCM AEAD with constant-time tag verification and output zeroing on failure).
+    - `std/crypto/ml_kem_1024` (FIPS 203 ML-KEM-1024 key encapsulation with §7.2 encapsulation key validation and §7.3 implicit rejection).
+    - `std/crypto/ml_dsa_87` (FIPS 204 ML-DSA-87 digital signatures, 2592B public key / 4627B signature).
+    - `std/crypto/lms` (NIST SP 800-208 / RFC 8554 stateful hash-based LMS SHA-256/192 `LMS_SHA256_M24_H5..H25` + `LMOTS_SHA256_N24_W8` and M32 variants).
+    - `std/crypto/p384` (FIPS 186-5 ECDSA P-384 / `secp384r1` with SHA-384 `ES384`, supporting ASN.1 DER and raw 96-byte signatures).
+  - Added CNSA 2.0 TLS 1.3 profiles (`TlsProfile.default`, `TlsProfile.cnsa2`, `TlsProfile.cnsa2_strict`, `tls.connect_with_profile`, `tls.wrap_client_with_profile`, `TlsStream.info()`, and `HL_TLS_PROFILE` env support) in `runtime/hl_tls.c` and `std/tls.hln`, negotiating TLS 1.3 with `TLS_AES_256_GCM_SHA384`, `MLKEM1024:SecP384r1MLKEM1024`, and `mldsa87:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512` on OpenSSL 3.5+ (and `SP_PROT_TLS1_3_CLIENT` on Windows Schannel) while rejecting TLS 1.2 and legacy suites under strict mode.
+  - Extended `hlc` proof certificates (`compiler/cert.hln`, `compiler/main.hln`) with FIPS 204 ML-DSA-87 + SHA-384 signing (`hlc cert-keygen --cert-alg ml-dsa-87`, automatic `mldsa87:` key detection in `hlc --emit-cert`, and `hlc verify-cert --require-cnsa2` / `HLC_REQUIRE_CNSA2=1` rejecting unsigned and legacy Ed25519 certificates).
+  - Added pure-H CNSA 2.0 release signing and verification tooling (`scripts/release_sign.hln`, `scripts/sign-release.sh`) supporting SHA-384/SHA-512 digests and detached ML-DSA-87 / LMS signatures, updated Unix packaging scripts to emit `SHA384SUMS` and `SHA512SUMS` alongside `SHA256SUMS`, updated `scripts/install.sh` to install `std/crypto/`, marked `std/hash/sha1.hln` as legacy/non-cryptographic in its header comment, and regenerated bootstrap seeds (`bootstrap/hlc_seed*.c.gz`).
+- Added a compact TTY-only crimson H banner (`#E62429`) to `scripts/install.sh` (suppressed when stdout is not a terminal or when `NO_COLOR` is set).
+
+### Changed
+- **Constant-Time Hardening, C-Backend Volatile Ops & Interop Verification (`std/crypto/{ml_kem_1024,ml_dsa_87,aes256_gcm,p384}.hln`, `compiler/c_emit.hln`, `tests/{cnsa2_primitives_test.hln,pqc_openssl_interop.sh}`, `scripts/test-all.sh`, `THIRD_PARTY_NOTICES.txt`, `SECURITY.md`):**
+  - Replaced secret-path divisions, `%`, and branches in `ml_kem_1024.hln` (Barrett reduction/division mod 3329), `ml_dsa_87.hln` (Montgomery multiplication and Barrett reduction mod 8380417, branchless `center_q`/`abs_i32`/`decompose`/`make_hint`/`use_hint`, and non-early-exit norm/hint checks in `sign_internal`), and `p384.hln` (branchless carry/borrow, `mod_add`/`mod_sub`/`mont_mul`, constant-time `mont_pow`, complete branchless `jac_double`/`jac_add`, and Montgomery ladder `jac_scalar_mul`).
+  - Replaced the 256-byte AES S-box lookup table in `aes256_gcm.hln` with an algebraic constant-time GF(2^8) inverse (`x^254`) and affine transform (zero secret-indexed table lookups), and added `volatile_store` zeroization of sensitive scratch buffers across all four modules.
+  - Added `volatile_load` and `volatile_store` emission for `Ptr[T]` in `compiler/c_emit.hln` so `std/crypto/` zeroization compiles cleanly under both LLVM and `--backend c` / `NO_LLVM=1` (regenerated `bootstrap/hlc_seed*.c.gz`).
+  - Added `tests/pqc_openssl_interop.sh` (bidirectional OpenSSL 3.5+ checks for ML-DSA-87, ML-KEM-1024, and P-384 ES384, gracefully skipping algorithms absent on the host OpenSSL) wired into `scripts/test-all.sh`, plus the FIPS 197 Appendix C.3 AES-256 block vector in `tests/cnsa2_primitives_test.hln`.
+  - Documented pure-H clean-room cryptography provenance in `THIRD_PARTY_NOTICES.txt` and added non-FIPS/audit/side-channel/TLS scope notes to `SECURITY.md`.
+- **LLVM Codegen Optimizations (`compiler/codegen.hln`, `bootstrap/hlc_seed*.c.gz`):**
+  - Lowered `if` and `while` conditions containing short-circuit `and`, `or`, and `!` directly through `emit_cond_br` instead of funneling through `alloca i1` / `phi i1` (eliminating `freeze i1` in optimized loops while preserving flow-narrowing snapshots and `assign_gen` mutation checks).
+  - Lowered small constant-size `Heap.alloc[T]()` calls under `--no-gc` (guarded strictly by `@no_gc_mode`, `!@freestanding_mode`, `!@mem_profile_mode`, `1 <= sizeof(T) <= 256`, and `align <= 16` on 64-bit / `<= 8` on 32-bit) to inline `malloc` + cold `noreturn` `abort()` + `llvm.memset(..., 0)`, allowing LLVM dead-store elimination to drop redundant zeroing when all fields are immediately overwritten while keeping zero-initialization intact otherwise (`Heap.alloc_slice[T]` remains on `calloc`).
+  - Regenerated compressed cold-start bootstrap seeds (`bootstrap/hlc_seed.c.gz` and `bootstrap/hlc_seed_nollvm.c.gz`).
 
 ## [0.5.5] - 2026-12-30
 

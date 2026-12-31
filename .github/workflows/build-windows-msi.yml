@@ -1,0 +1,211 @@
+name: Build Windows MSI
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading 'v' (e.g. 0.5.6)"
+        required: true
+        default: "0.5.6"
+        type: string
+      upload_to_release:
+        description: "Upload MSI and SHA256SUMS-win-msi.txt to GitHub Release v<version>"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build-msi:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download and verify Windows release zip
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_VER: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:REL_VER.Trim().TrimStart('v')
+          if ($ver -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?$') {
+            throw "Invalid version format: $ver"
+          }
+          $tag = "v$ver"
+          $zipName = "h-$ver-windows-x86_64.zip"
+          New-Item -ItemType Directory -Force -Path msi-work, dist | Out-Null
+          gh release download $tag --repo "${{ github.repository }}" --pattern $zipName --pattern "SHA256SUMS.txt" --dir msi-work
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $expectedLine = (Get-Content msi-work\SHA256SUMS.txt | Where-Object { $_ -match ("\s+" + [regex]::Escape($zipName) + "$") }) | Select-Object -First 1
+          if (-not $expectedLine) {
+            throw "Missing SHA256SUMS.txt entry for $zipName"
+          }
+          $expectedHash = ($expectedLine -split '\s+')[0].ToLower()
+          $actualHash = (Get-FileHash -Algorithm SHA256 (Join-Path msi-work $zipName)).Hash.ToLower()
+          if ($actualHash -ne $expectedHash) {
+            throw "SHA-256 mismatch for $zipName (expected=$expectedHash actual=$actualHash)"
+          }
+          Write-Host "Verified SHA-256 for ${zipName}: $actualHash"
+
+          Expand-Archive -Path (Join-Path msi-work $zipName) -DestinationPath msi-work\extracted -Force
+          $pkgDir = Join-Path msi-work\extracted "h-$ver-windows-x86_64"
+          if (-not (Test-Path (Join-Path $pkgDir 'bin\hlc.exe'))) {
+            throw "Extracted archive missing $pkgDir\bin\hlc.exe"
+          }
+
+      - name: Install WiX Toolset v5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wix --version
+
+      - name: Generate WiX definition and build MSI
+        shell: pwsh
+        env:
+          REL_VER: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:REL_VER.Trim().TrimStart('v')
+          $relSrc = "msi-work\extracted\h-$ver-windows-x86_64"
+          $msiOut = "dist\h-$ver-windows-x86_64.msi"
+
+          python packaging\windows\gen-wxs.py `
+            --src-dir $relSrc `
+            --version $ver `
+            --out msi-work\h.wxs `
+            --license-rtf msi-work\LICENSE.rtf `
+            --source-prefix $relSrc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          wix build -arch x64 -ext WixToolset.UI.wixext msi-work\h.wxs -o $msiOut
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $hash = (Get-FileHash -Algorithm SHA256 $msiOut).Hash.ToLower()
+          "$hash  h-$ver-windows-x86_64.msi" | Set-Content -Encoding ascii dist\SHA256SUMS-win-msi.txt
+          Get-Item $msiOut | Select-Object Name, Length
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Smoke-test per-user MSI install, PATH update, compile/run, and uninstall
+        shell: pwsh
+        env:
+          REL_VER: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:REL_VER.Trim().TrimStart('v')
+          $msiPath = (Resolve-Path "dist\h-$ver-windows-x86_64.msi").Path
+          $installRoot = Join-Path $env:LOCALAPPDATA 'h'
+          $binDir = Join-Path $installRoot 'bin'
+          $hlcExe = Join-Path $binDir 'hlc.exe'
+
+          if (Test-Path $installRoot) {
+            Remove-Item -Recurse -Force $installRoot
+          }
+
+          $installLog = Join-Path $PWD 'msi-work\install.log'
+          $proc = Start-Process -FilePath msiexec.exe -ArgumentList @('/i', "`"$msiPath`"", '/qn', '/l*v', "`"$installLog`"") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            Get-Content $installLog -Tail 80
+            throw "MSI install failed with exit code $($proc.ExitCode)"
+          }
+
+          if (-not (Test-Path $hlcExe)) {
+            throw "Expected $hlcExe after MSI install"
+          }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (-not $userPath -or ($userPath -split ';' | Where-Object { $_.Trim().TrimEnd('\').ToLowerInvariant() -eq $binDir.TrimEnd('\').ToLowerInvariant() }).Count -eq 0) {
+            throw "User PATH missing $binDir after MSI install (PATH='$userPath')"
+          }
+          Write-Host "  PASS User PATH contains $binDir"
+
+          $verOut = (& $hlcExe --version) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $verOut -notlike "hlc*") {
+            throw "hlc.exe --version failed: exit=$LASTEXITCODE out='$verOut'"
+          }
+          Write-Host "  PASS $verOut"
+
+          $smokeFile = Join-Path $env:TEMP 'h-msi-smoke.hln'
+          [System.IO.File]::WriteAllText($smokeFile, "def main() -> I32`n  puts(`"hi`")`n  0`nend`n", (New-Object System.Text.UTF8Encoding($false)))
+          $runOut = (& $hlcExe run $smokeFile) -join "`n"
+          Remove-Item -Force $smokeFile -ErrorAction SilentlyContinue
+          if ($LASTEXITCODE -ne 0 -or $runOut -ne 'hi') {
+            throw "hlc.exe run failed: exit=$LASTEXITCODE out='$runOut'"
+          }
+          Write-Host "  PASS hlc.exe run -> $runOut"
+
+          $uninstallLog = Join-Path $PWD 'msi-work\uninstall.log'
+          $proc = Start-Process -FilePath msiexec.exe -ArgumentList @('/x', "`"$msiPath`"", '/qn', '/l*v', "`"$uninstallLog`"") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) {
+            Get-Content $uninstallLog -Tail 80
+            throw "MSI uninstall failed with exit code $($proc.ExitCode)"
+          }
+          if (Test-Path $hlcExe) {
+            throw "Expected $hlcExe removed after MSI uninstall"
+          }
+          $userPathAfter = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($userPathAfter -and ($userPathAfter -split ';' | Where-Object { $_.Trim().TrimEnd('\').ToLowerInvariant() -eq $binDir.TrimEnd('\').ToLowerInvariant() }).Count -gt 0) {
+            throw "User PATH still contains $binDir after MSI uninstall (PATH='$userPathAfter')"
+          }
+          Write-Host "  PASS MSI uninstall removed files and User PATH entry"
+
+      - name: Scan MSI artifact bytes for secrets, private IPs, and runner paths
+        shell: pwsh
+        run: |
+          @'
+          import pathlib, re
+
+          msis = list(pathlib.Path("dist").glob("h-*-windows-x86_64.msi"))
+          assert len(msis) == 1, f"Expected 1 MSI, found {msis}"
+          raw = msis[0].read_bytes()
+          ascii_s = "\n".join(m.decode("ascii", "ignore") for m in re.findall(rb"[ -~]{4,}", raw))
+          utf16_s = "\n".join(m.decode("utf-16le", "ignore") for m in re.findall(rb"(?:[ -~]\x00){4,}", raw))
+          out = ascii_s + "\n" + utf16_s
+          bad = [
+              ("secret", re.compile(r"(ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|BEGIN (RSA|OPENSSH|EC|PGP) PRIVATE KEY|AKIA[0-9A-Z]{16})")),
+              ("private_ip", re.compile(r"\b(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)\b")),
+              ("user_path", re.compile(r"(?i)(c:[\\/]users[\\/]|/home/[A-Za-z0-9._-]+[\\/])")),
+          ]
+          hits = []
+          for name, rx in bad:
+              m = rx.search(out)
+              if m:
+                  hits.append((name, m.group(0)))
+          print(f"MSI artifact scan hits: {len(hits)}")
+          assert len(hits) == 0, f"Scan failed: {hits}"
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: h-${{ inputs.version }}-windows-x86_64-msi
+          path: |
+            dist/h-*-windows-x86_64.msi
+            dist/SHA256SUMS-win-msi.txt
+
+      - name: Upload MSI to GitHub Release
+        if: inputs.upload_to_release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_VER: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:REL_VER.Trim().TrimStart('v')
+          $tag = "v$ver"
+          gh release upload $tag `
+            "dist\h-$ver-windows-x86_64.msi" `
+            "dist\SHA256SUMS-win-msi.txt" `
+            --repo "${{ github.repository }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
