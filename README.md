@@ -8,7 +8,7 @@
 | [Docs](wiki/Home.md)
 | [Spec](SPEC.md)
 | [Changelog](CHANGELOG.md)
-| [Benchmarks](BENCHMARKS.md)
+| [Benchmarks](https://langbench.org)
 | [Contributing](CONTRIBUTING.md)
 
 <p>
@@ -126,7 +126,7 @@ hlc run examples/hello.hln
 ## Editors & Documentation
 
 - **Editor plugins:** Support for VS Code, Neovim, Vim, Zed, Helix, Emacs, Sublime, Kate, Micro, and Nano in [editors/](editors/README.md)
-- **Docs & ecosystem:** [Wiki](wiki/Home.md), [SPEC.md](SPEC.md), [CHANGELOG.md](CHANGELOG.md), [BENCHMARKS.md](BENCHMARKS.md) ([hlangdev/hbench](https://github.com/hlangdev/hbench)), [hlangdev/hllibs](https://github.com/hlangdev/hllibs), and [examples/](examples/)
+- **Docs & ecosystem:** [Wiki](wiki/Home.md), [SPEC.md](SPEC.md), [CHANGELOG.md](CHANGELOG.md), [Benchmarks](https://langbench.org) ([hlangdev/hbench](https://github.com/hlangdev/hbench)), [hlangdev/hllibs](https://github.com/hlangdev/hllibs), and [examples/](examples/)
 - **Project policies:** [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
 ## License

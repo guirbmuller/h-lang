@@ -194,6 +194,10 @@ hlfmt examples/vec2.hln
 # Rewrite files in place
 hlfmt --write src/main.hln src/util.hln
 
+# Format from stdin to stdout (or check stdin in CI)
+hlfmt - < src/main.hln
+hlfmt --check - < src/main.hln
+
 # CI check mode (exits 1 if any file differs from canonical formatting)
 hlfmt --check compiler/*.hln std/*.hln
 ```
