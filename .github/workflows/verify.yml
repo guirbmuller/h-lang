@@ -1,0 +1,39 @@
+name: Check headerless CSV serialization
+on:
+  push:
+    branches: [checks/csv-58]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply the patch to e373c5ced
+        run: |
+          git init -q source
+          git -C source fetch -q --depth=1 https://github.com/hlangdev/h-lang.git e373c5ced80437e40899eec35ad89bba9e3ae1cc
+          git -C source checkout -q --detach FETCH_HEAD
+          git -C source apply ../change.patch
+      - name: Bootstrap compiler
+        working-directory: source
+        run: make bootstrap
+      - name: Reproduce the empty first row
+        working-directory: source
+        run: |
+          git restore -- std/csv.hln
+          if build/bin/hlc test tests/stdlib_parsers_edge_test.hln >../before.log 2>&1; then cat ../before.log; exit 1; fi
+          cat ../before.log
+          grep -F 'no blank header row' ../before.log
+      - name: Test the change and rebuild the compiler
+        working-directory: source
+        if: success() || failure()
+        run: |
+          git restore -- std/csv.hln
+          git apply --include='std/csv.hln' ../change.patch
+          build/bin/hlc test tests/stdlib_parsers_edge_test.hln
+          make test
+          HLC="$PWD/build/bin/hlc" ./scripts/build-self.sh

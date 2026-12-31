@@ -1,0 +1,33 @@
+diff --git a/std/csv.hln b/std/csv.hln
+index e21377e..df7c801 100644
+--- a/std/csv.hln
++++ b/std/csv.hln
+@@ -196,8 +196,8 @@ def stringify(rows: Array[Array[String]]) -> String
+ end
+ 
+ def stringify_doc(doc: CsvDoc, delim: U8 = ',') -> String
+-  if doc.headers.len == 0 and doc.rows.len == 0
+-    return ""
++  if doc.headers.len == 0
++    return stringify_with_delim(doc.rows, delim)
+   end
+   out = Array[U8].new()
+   write_csv_row_into(doc.headers, delim, out)
+diff --git a/tests/stdlib_parsers_edge_test.hln b/tests/stdlib_parsers_edge_test.hln
+index 7132970..6d84c96 100644
+--- a/tests/stdlib_parsers_edge_test.hln
++++ b/tests/stdlib_parsers_edge_test.hln
+@@ -21,6 +21,13 @@ def test_csv_trailing_comma_with_and_without_final_newline() -> Void
+   check_csv_endings("\r\n")
+ end
+ 
++def test_csv_doc_without_headers_starts_with_the_first_row() -> Void
++  rows = result.expect(csv.parse("a,b\n"), "parse headerless CSV")
++  doc = csv.CsvDoc.new(Array[String].new(), rows)
++  test.assert_eq_str(csv.stringify_doc(doc), "a,b\n", "no blank header row")
++  test.assert_eq_str(csv.stringify_doc(doc, ';'), "a;b\n", "keep the requested delimiter")
++end
++
+ def test_toml_comments_and_escapes_in_nested_array() -> Void
+   src = "[server.http]\nlabels = [\"a#b\", # first\n  \"line\\nend\",] # last\n"
+   match toml.parse(src)
