@@ -1,0 +1,41 @@
+name: Check negative decimals, option boundaries and hlcheck errors
+on:
+  push:
+    branches: [checks/args-followup-57]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply the patch to 91729132a
+        run: |
+          git init -q source
+          git -C source fetch -q --depth=1 https://github.com/hlangdev/h-lang.git 91729132accc95c0465b86f83d9bd5fc1f5356f1
+          git -C source checkout -q --detach FETCH_HEAD
+          git -C source apply ../change.patch
+      - name: Bootstrap compiler and hlcheck
+        working-directory: source
+        run: make bootstrap
+      - name: Check the parser and both diagnostics
+        working-directory: source
+        run: |
+          build/bin/hlc test tests/stdlib_full_test.hln
+          assert_diagnostic() {
+            code=0
+            build/bin/hlcheck "$1" > ../cli.log 2>&1 || code=$?
+            cat ../cli.log
+            test "$code" = 2
+            grep -F "$2" ../cli.log
+          }
+          assert_diagnostic --ext "missing value for option '--ext'"
+          assert_diagnostic --unknown "unknown option '--unknown'"
+      - name: Run the full test suite and self build
+        working-directory: source
+        run: |
+          make test
+          HLC="$PWD/build/bin/hlc" ./scripts/build-self.sh
